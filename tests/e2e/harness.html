@@ -738,12 +738,14 @@ function getMockData(method, params) {
       return {
         status: 'ready',
         metrics: {
-          totalProjectSessions: 42,
-          sessionsWithIssue: 17,
-          sessionsWithPullRequest: 26,
-          sessionsWithMergedPullRequest: 18,
-          lastActivityAt: '2026-05-03T14:20:00.000Z',
-          mergeHistory: [
+          delivery: {
+            totalProjectSessions: 42,
+            sessionsWithIssue: 17,
+            sessionsWithPullRequest: 26,
+            sessionsWithMergedPullRequest: 18,
+            lastActivityAt: '2026-05-03T14:20:00.000Z'
+          },
+          workspacePrCohorts: [
             ['2026-04-27', 5, 3], ['2026-04-28', 3, 2], ['2026-04-29', 0, 0],
             ['2026-04-30', 6, 5], ['2026-05-01', 2, 1], ['2026-05-02', 4, 3],
             ['2026-05-03', 5, 4]
@@ -1016,7 +1018,7 @@ function getMockData(method, params) {
       turnBasis: { humanTurns: 2210, automatedTurns: 1380, automatedByKind: { agent: 900, relayed: 280, autopilot: 200 } }
     }),
 
-    getFlowState: () => ({ avgSessionLength: 28.5, avgRequestsPerSession: 22.4, focusScore: 78, interruptionRate: 0.12 }),
+    getFlowState: () => ({ days: [], overallFlowScore: 78, avgFollowUpSec: 42, avgBlockMin: 28.5, deepFlowDays: 6, totalDays: 30, weeklyTrend: { labels: [], scores: [] }, hourlyFlow: Array(24).fill(0), suggestions: [] }),
 
     getHourlyDistribution: () => ({
       hours: Array.from({ length: 24 }, (_, h) => (h >= 9 && h <= 17) ? Math.floor(Math.random() * 20) + 10 : Math.floor(Math.random() * 3)),

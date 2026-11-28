@@ -15,6 +15,11 @@
   opacity: 0;
   transition: opacity 180ms ease;
 }
+/* The tile field is full-bleed: no page padding around it, also during the ready summary and the
+ * fade-out, after the shell has left loading mode. */
+#content:has(> .load-index) {
+  padding: 0;
+}
 #content.content-enter {
   animation: load-content-in 220ms ease-out;
 }

@@ -5,8 +5,6 @@
 
 /* ── SDLC ─────────────────────────────────────────────────────────── */
 
-.sdlc-page { max-width: 1000px; }
-
 .sdlc-hero {
   display: flex;
   align-items: center;
@@ -294,7 +292,9 @@
 
 /* ── Share Card ───────────────────────────────────────────────────── */
 
-.share-page { max-width: 700px; }
+/* The share card is a fixed-size image preview, so this tab keeps its width and is centred in the
+ * panel instead of stretching like the data pages. */
+.share-page { max-width: 700px; margin: 0 auto; }
 
 .share-hero {
   display: flex;
