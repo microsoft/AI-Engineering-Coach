@@ -135,10 +135,10 @@ function writeFixture(): LogsDirs {
 }
 
 /** Load through the real parse worker in a fresh process, as the extension does. */
-function loadViaWorker(logs: LogsDirs): Promise<ParseResult> {
+function loadViaWorker(logs: LogsDirs, env: NodeJS.ProcessEnv = {}): Promise<ParseResult> {
   return parseAllLogsViaWorker([logs.vscode, logs.cli], undefined, {
     fork: (_file, args, options) => fork(path.join(bundleDir, 'parse-worker.js'), args, {
-      ...options, env: { ...process.env, HOME: home, USERPROFILE: home },
+      ...options, env: { ...process.env, HOME: home, USERPROFILE: home, ...env },
     }),
   });
 }
@@ -197,6 +197,18 @@ describe('cold and warm loads return the same result', () => {
     expect(incremental).toEqual(cold);
     expect(cold.sessions).toEqual(['cli-first', 'beta-0', 'alpha-1', 'claude-1', 'beta-1', 'cli-late', 'alpha-2']);
     expect(cold.workspaces.map(([id]) => id)).not.toContain('cli-early');
+  });
+
+  it('a cold parse in forked shards equals a serial cold parse', { timeout: 60_000 }, async () => {
+    const logs = writeFixture();
+
+    const serial = view(await loadViaWorker(logs, { AEC_PARSE_SHARDS: '0' }));
+    clearCache();
+    const sharded = view(await loadViaWorker(logs, { AEC_PARSE_SHARDS: '2' }));
+
+    expect(runtimeLog()).toMatch(/\[parser\] shard-pool \|[^\n]*\| shards=2 items=\d+ tasks=\d+ inProcess=0 /);
+    expect(sharded).toEqual(serial);
+    expect(sharded.sessions).toEqual(['cli-early', 'alpha-1', 'claude-1', 'beta-1', 'cli-late', 'alpha-2']);
   });
 
   it('a memory cache hit in the same process returns the cold parse order', { timeout: 60_000 }, async () => {

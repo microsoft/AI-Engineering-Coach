@@ -257,6 +257,45 @@ describe('parseCLIEventsFileAsync', () => {
   });
 });
 
+describe('CLI lines with no handler', () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 9, 1, 10, 0, s)).toISOString();
+  const writeLines = (lines: string[]): string => {
+    const fp = path.join(makeTempDir(), 'events.jsonl');
+    fs.writeFileSync(fp, lines.join('\n') + '\n', 'utf-8');
+    return fp;
+  };
+
+  it('still end an open wait at their time', async () => {
+    const fp = writeEvents([
+      { type: 'user.message', timestamp: at(0), data: { content: 'go' } },
+      { type: 'permission.requested', timestamp: at(1), data: { requestId: 'p1' } },
+      { type: 'hook.start', timestamp: at(2), data: {} },
+      { type: 'assistant.message', timestamp: at(3), data: { content: 'done' } },
+    ]);
+    for (const session of [parseCLIEventsFile(fp, 'ws', 'ws'), await parseCLIEventsFileAsync(fp, 'ws', 'ws')]) {
+      expect(session?.requests[0].userWaits?.map(wait => [wait.start, wait.end])).toEqual([[Date.parse(at(1)), Date.parse(at(2))]]);
+    }
+  });
+
+  it('use the last top-level type, as JSON.parse does, and not a nested type', async () => {
+    const fp = writeLines([
+      `{"type":"hook.start","data":{"content":"duplicate key"},"type":"user.message","timestamp":"${at(0)}"}`,
+      `{"type":"hook.start","note":"type","data":{"content":"type as a value"},"type":"user.message","timestamp":"${at(1)}"}`,
+      `{"type":"hook.start","data":{"type":"user.message","content":"nested"},"timestamp":"${at(2)}"}`,
+      `{"type":"hook.start","data":{"text":"\\"type\\":\\"user.message\\""},"timestamp":"${at(3)}"}`,
+    ]);
+    for (const session of [parseCLIEventsFile(fp, 'ws', 'ws'), await parseCLIEventsFileAsync(fp, 'ws', 'ws')]) {
+      expect(session?.requests.map(request => request.messageText)).toEqual(['duplicate key', 'type as a value']);
+    }
+  });
+
+  it('do not make a file of invalid lines a session', async () => {
+    const fp = writeLines(['{"type":"hook.start"', '{"type":"hook.end",}']);
+    expect(parseCLIEventsFile(fp, 'ws', 'ws')).toBeNull();
+    expect(await parseCLIEventsFileAsync(fp, 'ws', 'ws')).toBeNull();
+  });
+});
+
 describe('CLI edit delta extraction', () => {
   it('captures freeform apply_patch arguments used by current Copilot CLI and App sessions', () => {
     const fp = writeEvents([

@@ -79,6 +79,49 @@ export interface EditLoc {
 /** Per-request, per-file produced-line tallies: requestId -> fileUri -> {added, removed}. */
 export type EditLocIndex = Map<string, Map<string, EditLoc>>;
 
+/** One index write, in the order the parser made it: reset a request, add to a cell, or
+ *  set a request when it is absent. A parallel parse replays these in workspace order, so the
+ *  index is the same as a serial parse makes. */
+export type EditLocOp =
+  | ['reset', string]
+  | ['add', string, string, number, number]
+  | ['merge', string, Array<[string, EditLoc]>];
+
+const editLocJournals = new WeakMap<EditLocIndex, EditLocOp[]>();
+
+/** Records every later write to `index` and returns the list that receives them. */
+export function journalEditLocIndex(index: EditLocIndex): EditLocOp[] {
+  const ops: EditLocOp[] = [];
+  editLocJournals.set(index, ops);
+  return ops;
+}
+
+export function recordEditLocOp(index: EditLocIndex, op: EditLocOp): void {
+  editLocJournals.get(index)?.push(op);
+}
+
+/** Replaces a request's tallies with an empty map. */
+export function resetEditLoc(editLocIndex: EditLocIndex, reqId: string): void {
+  recordEditLocOp(editLocIndex, ['reset', reqId]);
+  editLocIndex.set(reqId, new Map());
+}
+
+/** Sets a request's tallies unless the index already has the request. */
+export function setEditLocIfAbsent(editLocIndex: EditLocIndex, reqId: string, files: Array<[string, EditLoc]>): void {
+  recordEditLocOp(editLocIndex, ['merge', reqId, files]);
+  if (editLocIndex.has(reqId)) return;
+  editLocIndex.set(reqId, new Map(files.map(([file, delta]) => [file, { added: delta.added, removed: delta.removed }])));
+}
+
+/** Applies the recorded writes to `editLocIndex` in their order. */
+export function replayEditLocOps(editLocIndex: EditLocIndex, ops: readonly EditLocOp[]): void {
+  for (const op of ops) {
+    if (op[0] === 'reset') resetEditLoc(editLocIndex, op[1]);
+    else if (op[0] === 'add') addEditLoc(editLocIndex, op[1], op[2], op[3], op[4]);
+    else setEditLocIfAbsent(editLocIndex, op[1], op[2]);
+  }
+}
+
 const NEWLINE = 10;
 const MAX_INCREMENTAL_SPAN_LINES = 512;
 
@@ -109,44 +152,33 @@ interface LineStartSplice {
   delta: number;
 }
 
-/** djb2 (xor variant) hash of a line slice, computed without allocating a substring. */
-function hashLineSlice(text: string, start: number, end: number): number {
-  let h = 5381;
-  for (let i = start; i < end; i++) {
-    h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
-  }
-  return h;
-}
-
 /**
  * Invokes `cb` once per logical line, matching `countLines`: one call per newline plus a
  * final call when the text does not end in a newline. Empty text yields no calls, and a
  * trailing newline is not counted as an extra empty line. This keeps the multiset diff
  * consistent with `countLines`, so toggling the EOF newline (`"a\n"` ⇄ `"a"`) is a no-op.
  */
-function forEachLineHash(text: string, cb: (h: number) => void): void {
-  let segStart = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === NEWLINE) {
-      cb(hashLineSlice(text, segStart, i));
-      segStart = i + 1;
+function forEachLineHash(text: string, cb: (hash: number, nextStart?: number) => void, start = 0, end = text.length): void {
+  let hash = 5381;
+  for (let i = start; i < end; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === NEWLINE) {
+      cb(hash, i + 1);
+      hash = 5381;
+    } else {
+      hash = Math.imul(hash, 33) ^ ch;
     }
   }
-  if (segStart < text.length) cb(hashLineSlice(text, segStart, text.length));
+  if (end > start && text.charCodeAt(end - 1) !== NEWLINE) cb(hash);
 }
 
 function buildLineState(content: string): LineState {
   const lineStarts: number[] = [0];
   const hashes: number[] = [];
-  let segStart = 0;
-  for (let i = 0; i < content.length; i++) {
-    if (content.charCodeAt(i) === NEWLINE) {
-      hashes.push(hashLineSlice(content, segStart, i));
-      lineStarts.push(i + 1);
-      segStart = i + 1;
-    }
-  }
-  if (segStart < content.length) hashes.push(hashLineSlice(content, segStart, content.length));
+  forEachLineHash(content, (hash, nextStart) => {
+    hashes.push(hash);
+    if (nextStart !== undefined) lineStarts.push(nextStart);
+  });
   return { content, lineStarts, hashes };
 }
 
@@ -202,21 +234,13 @@ function countAddedRemovedHashes(prevHashes: readonly number[], nextHashes: read
       added++;
     }
   }
-  let removed = 0;
-  for (const c of counts.values()) if (c > 0) removed += c;
-  return { added, removed };
+  const matched = nextHashes.length - added;
+  return { added, removed: prevHashes.length - matched };
 }
 
 function hashLineSegment(text: string, start: number, end: number): number[] {
   const hashes: number[] = [];
-  let segStart = start;
-  for (let i = start; i < end; i++) {
-    if (text.charCodeAt(i) === NEWLINE) {
-      hashes.push(hashLineSlice(text, segStart, i));
-      segStart = i + 1;
-    }
-  }
-  if (segStart < end) hashes.push(hashLineSlice(text, segStart, end));
+  forEachLineHash(text, hash => hashes.push(hash), start, end);
   return hashes;
 }
 
@@ -309,6 +333,40 @@ function tryApplyIncrementalEdit(prevState: LineState, edits: TextEditLike[] | u
 }
 
 /**
+ * Edits without a range are appended (see `applyTextEditsWithLineStarts`). Streamed writes log
+ * one such edit per chunk, so extend `state` in place: resume the hash of an unterminated last
+ * line and hash only the new text, instead of rehashing the whole file for every chunk. Only the
+ * last line and the new lines can differ, so their multiset diff equals the whole-file diff.
+ */
+function tryApplyAppend(state: LineState, edits: TextEditLike[] | undefined): EditLoc | undefined {
+  if (!edits || edits.length === 0) return undefined;
+  for (const edit of edits) {
+    if (edit?.range && typeof edit.range.startLineNumber === 'number') return undefined;
+  }
+  const text = edits.map(edit => edit?.text ?? '').join('');
+  const { content, lineStarts, hashes } = state;
+  // The last line has a hash but no newline exactly when there are as many hashes as lines.
+  const unterminated = hashes.length === lineStarts.length;
+  const oldRegion = unterminated ? [hashes[hashes.length - 1]] : [];
+  let hash = unterminated ? hashes.pop()! : 5381;
+  const newRegion: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === NEWLINE) {
+      newRegion.push(hash);
+      lineStarts.push(content.length + i + 1);
+      hash = 5381;
+    } else {
+      hash = Math.imul(hash, 33) ^ ch;
+    }
+  }
+  if (text.length > 0 ? text.charCodeAt(text.length - 1) !== NEWLINE : unterminated) newRegion.push(hash);
+  for (const h of newRegion) hashes.push(h);
+  state.content = content + text;
+  return countAddedRemovedHashes(oldRegion, newRegion);
+}
+
+/**
  * Reconstructs the file content after applying a `textEdit` operation's edits to `content`.
  * Ranges are 1-based line/column and end-exclusive (monaco semantics). Edits are applied
  * bottom-up so earlier offsets remain valid. Edits without a range are appended.
@@ -351,12 +409,24 @@ function applyTextEditsWithLineStarts(content: string, edits: TextEditLike[], li
   }
 
   resolved.sort((a, b) => b.start - a.start || b.end - a.end);
-  let result = content;
-  for (const r of resolved) {
-    result = result.slice(0, r.start) + r.text + result.slice(r.end);
+  // Keep the edited suffix in reverse piece order. Everything before `right` is still the
+  // original file, so a format operation with many ranges need not copy it for every edit.
+  const suffix: string[] = [];
+  let right = content.length;
+  for (const { start, end, text } of resolved) {
+    if (end < right) suffix.push(content.slice(end, right));
+    // Overlapping ranges address the already-edited text, just as in bottom-up replay.
+    let overlap = end - right;
+    while (overlap > 0 && suffix.length > 0) {
+      const piece = suffix.pop()!;
+      if (piece.length > overlap) suffix.push(piece.slice(overlap));
+      overlap -= piece.length;
+    }
+    if (text) suffix.push(text);
+    right = start;
   }
-  if (appended.length > 0) result += appended.join('');
-  return result;
+  suffix.push(content.slice(0, right));
+  return suffix.reverse().join('') + appended.join('');
 }
 
 /** Builds a `${uri}::${requestId}` -> pre-request baseline content lookup. */
@@ -373,6 +443,7 @@ function buildBaselineMap(timeline: EditTimelineLike): Map<string, string> {
 
 /** Records `added`/`removed` lines against a (request, file) cell, summing into any existing value. */
 export function addEditLoc(editLocIndex: EditLocIndex, reqId: string, uri: string, added: number, removed: number): void {
+  recordEditLocOp(editLocIndex, ['add', reqId, uri, added, removed]);
   let fileMap = editLocIndex.get(reqId);
   if (!fileMap) {
     fileMap = new Map();
@@ -481,6 +552,13 @@ function accumulateVisibleOps(
       continue;
     }
 
+    const appended = tryApplyAppend(prevState, op.edits);
+    if (appended) {
+      addEditLoc(editLocIndex, reqId, uri, appended.added, appended.removed);
+      states.set(uri, prevState);
+      continue;
+    }
+
     const incremental = tryApplyIncrementalEdit(prevState, op.edits);
     if (incremental) {
       addEditLoc(editLocIndex, reqId, uri, incremental.diff.added, incremental.diff.removed);
@@ -531,7 +609,7 @@ export function accumulateEditLoc(
   )) {
     // VS Code's timeline is the authoritative source for this request. Replace any
     // lower-fidelity harness delta that may have been parsed earlier.
-    editLocIndex.set(reqId, new Map());
+    resetEditLoc(editLocIndex, reqId);
   }
 
   const currentEpoch = timeline.currentEpoch;

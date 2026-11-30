@@ -5,7 +5,7 @@
 
 /* Shared edit-delta extraction for CLI harness tool payloads. */
 
-import { countAddedRemoved, countLines, EditLoc, EditLocIndex } from './edit-loc-diff';
+import { countAddedRemoved, countLines, EditLoc, EditLocIndex, setEditLocIfAbsent } from './edit-loc-diff';
 
 export type FileEditLocMap = Map<string, EditLoc>;
 
@@ -50,10 +50,8 @@ export function mergeRequestEditLoc(
   edits: FileEditLocMap,
   authoritative = false,
 ): void {
-  if (!index || !requestId || (!authoritative && edits.size === 0) || index.has(requestId)) return;
-  index.set(requestId, new Map(
-    [...edits].map(([file, delta]) => [file, { added: delta.added, removed: delta.removed }]),
-  ));
+  if (!index || !requestId || (!authoritative && edits.size === 0)) return;
+  setEditLocIfAbsent(index, requestId, [...edits].map(([file, delta]) => [file, { added: delta.added, removed: delta.removed }]));
 }
 
 function normalizeDiffPath(raw: string): string {

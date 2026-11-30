@@ -990,78 +990,120 @@ function handleShutdown(data: Record<string, unknown>, state: CLIParseState): vo
   if (Object.keys(collected).length > 0) state.modelUsage = collected;
 }
 
-/* Context-composition and prompt-cache events. A Map (not an object) because event types come from the file. */
-const CONTEXT_EVENT_HANDLERS = new Map<string, (ev: CLIEvent, state: CLIParseState) => void>([
+/* Every event type the parser reads. A Map (not an object) because event types come from the file. A line of any
+ * other type only marks when the next event was logged (see `noteNextEvent`), so it can be skipped unparsed. */
+const CLI_EVENT_HANDLERS = new Map<string, (ev: CLIEvent, state: CLIParseState, wsId: string) => void>([
   ['session.usage_record', handleUsageRecord],
   ['session.usage_checkpoint', (ev, state) => handleUsageCheckpoint(ev.data || {}, state)],
   ['session.compaction_start', handleCompactionStart],
   ['session.mode_changed', (_ev, state) => state.cache.onSignal('mode-change')],
   ['session.resume', (_ev, state) => state.cache.onSignal('resume')],
+  ['session.start', handleSessionStart],
+  ['session.model_change', (ev, state) => handleModelChange(ev.data || {}, state)],
+  ['user.message', handleUserMessage],
+  ['tool.execution_start', handleToolExecutionStart],
+  ['tool.execution_complete', handleToolExecutionComplete],
+  ['permission.requested', (ev, state) => openUserWait(state, `permission:${str(ev.data?.requestId)}`, eventTime(ev),
+    { kind: 'permission', text: permissionText(ev.data || {}) })],
+  ['permission.completed', (ev, state) => closeUserWait(state, `permission:${str(ev.data?.requestId)}`, eventTime(ev),
+    permissionDecidedByYou(ev.data || {}), permissionDecidedByPolicy(ev.data || {}), textField('answer', str(recordValue(ev.data?.result)?.kind)))],
+  ['external_tool.requested', (ev, state) => noteSessionToolCall(state, ev.data || {}, eventTime(ev))],
+  ['human_response.recorded', (ev, state) => recordHumanResponse(ev.data || {}, state, eventTime(ev))],
+  ['assistant.message', handleAssistantMessage],
+  ['session.task_complete', handleTaskComplete],
+  ['abort', (_ev, state) => { if (state.turn) state.turn.isCanceled = true; }],
+  ['session.compaction_complete', (ev, state) => handleCompactionComplete(ev.data || {}, state, eventTime(ev))],
+  ['subagent.started', (ev, state) => state.subagents.start(ev.data || {}, state.turn ? state.requests.length : null)],
+  ['subagent.completed', (ev, state) => state.subagents.complete(ev.data || {}, state.turn ? state.requests.length : null)],
+  ['session.shutdown', (ev, state) => handleShutdown(ev.data || {}, state)],
 ]);
+
+function handleTaskComplete(ev: CLIEvent, state: CLIParseState): void {
+  if (state.turn && ev.data?.success === true && typeof ev.data.summary === 'string' && ev.data.summary.trim()) {
+    state.turn.answerEvidence = 'final';
+    if (!state.turn.responseChunks.includes(ev.data.summary)) state.turn.responseChunks.push(ev.data.summary);
+    if (!state.turn.agentMessages.includes(ev.data.summary)) state.turn.agentMessages.push(ev.data.summary);
+    state.turn.lastAssistantTs = ev.timestamp || state.turn.lastAssistantTs;
+  }
+}
 
 function handleCliEvent(ev: CLIEvent, state: CLIParseState, wsId: string): void {
   noteNextEvent(state, eventTime(ev));
-  const contextHandler = CONTEXT_EVENT_HANDLERS.get(ev.type);
-  if (contextHandler) {
-    contextHandler(ev, state);
-    return;
+  CLI_EVENT_HANDLERS.get(ev.type)?.(ev, state, wsId);
+}
+
+const PLAIN_TYPE_PREFIX = /^\{"type":"([a-z0-9_.]+)"/;
+
+/** The index just after the closing quote of the JSON string that opens at `open`, or -1. */
+function jsonStringEnd(line: string, open: number): number {
+  let quote = line.indexOf('"', open + 1);
+  while (quote >= 0) {
+    let before = quote - 1;
+    while (line.charCodeAt(before) === 92) before--;
+    if ((quote - 1 - before) % 2 === 0) return quote + 1;
+    quote = line.indexOf('"', quote + 1);
   }
-  switch (ev.type) {
-    case 'session.start':
-      handleSessionStart(ev, state, wsId);
-      return;
-    case 'session.model_change':
-      handleModelChange(ev.data || {}, state);
-      return;
-    case 'user.message':
-      handleUserMessage(ev, state);
-      return;
-    case 'tool.execution_start':
-      handleToolExecutionStart(ev, state);
-      return;
-    case 'tool.execution_complete':
-      handleToolExecutionComplete(ev, state);
-      return;
-    case 'permission.requested':
-      openUserWait(state, `permission:${str(ev.data?.requestId)}`, eventTime(ev), { kind: 'permission', text: permissionText(ev.data || {}) });
-      return;
-    case 'permission.completed':
-      closeUserWait(state, `permission:${str(ev.data?.requestId)}`, eventTime(ev), permissionDecidedByYou(ev.data || {}), permissionDecidedByPolicy(ev.data || {}),
-        textField('answer', str(recordValue(ev.data?.result)?.kind)));
-      return;
-    case 'external_tool.requested':
-      noteSessionToolCall(state, ev.data || {}, eventTime(ev));
-      return;
-    case 'human_response.recorded':
-      recordHumanResponse(ev.data || {}, state, eventTime(ev));
-      return;
-    case 'assistant.message':
-      handleAssistantMessage(ev, state);
-      return;
-    case 'session.task_complete':
-      if (state.turn && ev.data?.success === true && typeof ev.data.summary === 'string' && ev.data.summary.trim()) {
-        state.turn.answerEvidence = 'final';
-        if (!state.turn.responseChunks.includes(ev.data.summary)) state.turn.responseChunks.push(ev.data.summary);
-        if (!state.turn.agentMessages.includes(ev.data.summary)) state.turn.agentMessages.push(ev.data.summary);
-        state.turn.lastAssistantTs = ev.timestamp || state.turn.lastAssistantTs;
+  return -1;
+}
+
+/**
+ * The `type` that `JSON.parse` would give this line, when that is sure without parsing it: the first key is `type`
+ * with a plain string value, and no later top-level string token is `"type"` (`JSON.parse` keeps the last duplicate
+ * key). A handled type is given without that check, because its line is parsed in any case. The walk only goes from
+ * one `"type"` text to the next and jumps over strings, so long inline data (base64) is not scanned character by
+ * character. If the line is not valid JSON, the result has no meaning, but then `parseCLIEventLine` gives null.
+ */
+function plainEventType(line: string): string | undefined {
+  const prefix = PLAIN_TYPE_PREFIX.exec(line);
+  if (!prefix) return undefined;
+  const type = prefix[1];
+  if (CLI_EVENT_HANDLERS.has(type)) return type;
+  let i = prefix[0].length;
+  let depth = 1;
+  for (let next = line.indexOf('"type"', i); next >= 0; next = line.indexOf('"type"', i)) {
+    while (i < next) {
+      const ch = line.charCodeAt(i);
+      if (ch === 34) {
+        i = jsonStringEnd(line, i);
+        if (i < 0) return undefined;
+        continue;
       }
-      return;
-    case 'abort':
-      if (state.turn) state.turn.isCanceled = true;
-      return;
-    case 'session.compaction_complete':
-      handleCompactionComplete(ev.data || {}, state, eventTime(ev));
-      return;
-    case 'subagent.started':
-      state.subagents.start(ev.data || {}, state.turn ? state.requests.length : null);
-      return;
-    case 'subagent.completed':
-      state.subagents.complete(ev.data || {}, state.turn ? state.requests.length : null);
-      return;
-    case 'session.shutdown':
-      handleShutdown(ev.data || {}, state);
-      return;
+      if (ch === 123 || ch === 91) depth++;
+      else if (ch === 125 || ch === 93) depth--;
+      i++;
+    }
+    if (i === next) {
+      if (depth === 1) return undefined;
+      i = jsonStringEnd(line, i);
+      if (i < 0) return undefined;
+    }
   }
+  return type;
+}
+
+function waitNeedsNextEvent(state: CLIParseState): boolean {
+  for (const open of state.openWaits.values()) if (open.nextTs === undefined) return true;
+  return false;
+}
+
+/** Reads one events.jsonl line into `state`, and tells if the line was an event (`'event'`), was skipped unparsed
+ *  (`'skipped'`: an event type with no handler, while no open wait needs its time), or was not an event. */
+function readCliEventLine(line: string, state: CLIParseState, wsId: string): 'event' | 'skipped' | undefined {
+  if (!line.trim()) return undefined;
+  const type = state.openWaits.size === 0 || !waitNeedsNextEvent(state) ? plainEventType(line) : undefined;
+  if (type !== undefined && !CLI_EVENT_HANDLERS.has(type)) return 'skipped';
+  const event = parseCLIEventLine(line);
+  if (!event) return undefined;
+  handleCliEvent(event, state, wsId);
+  return 'event';
+}
+
+/** Whether a file whose lines were all skipped or were not events holds at least one event (a skipped line can be
+ *  invalid JSON). Read again in full only in this rare case. */
+function hasAnyCliEvent(eventsPath: string): boolean {
+  let found = false;
+  forEachJsonlLine(eventsPath, line => { if (line.trim() && parseCLIEventLine(line)) found = true; }, () => found);
+  return found;
 }
 
 function createInitialCliState(wsId: string, editLocIndex?: EditLocIndex): CLIParseState {
@@ -1203,18 +1245,17 @@ export function parseCLIEventsFile(
   const state = createInitialCliState(wsId, editLocIndex);
 
   let sawAnyEvent = false;
+  let skipped = false;
   try {
     // Stream events line-by-line and handle each immediately. The Copilot CLI events.jsonl can be
     // over 1 GB; reading it whole (or building a full events[] array) forces a single giant
     // allocation that trips Chromium's PartitionAlloc OOM guard inside Electron (issue #106).
     forEachJsonlLine(eventsPath, (line) => {
-      if (!line.trim()) return;
-      const event = parseCLIEventLine(line);
-      if (event) {
-        handleCliEvent(event, state, wsId);
-        sawAnyEvent = true;
-      }
+      const read = readCliEventLine(line, state, wsId);
+      if (read === 'event') sawAnyEvent = true;
+      else if (read === 'skipped') skipped = true;
     });
+    if (!sawAnyEvent && skipped) sawAnyEvent = hasAnyCliEvent(eventsPath);
   } catch (e) {
     recordFailedFile('parser-vscode-cli', eventsPath, e);
     return null;
@@ -1280,15 +1321,14 @@ export async function parseCLIEventsFileAsync(
   const state = createInitialCliState(wsId, editLocIndex);
 
   let sawAnyEvent = false;
+  let skipped = false;
   try {
     await forEachJsonlLineAsync(eventsPath, (line) => {
-      if (!line.trim()) return;
-      const event = parseCLIEventLine(line);
-      if (event) {
-        handleCliEvent(event, state, wsId);
-        sawAnyEvent = true;
-      }
+      const read = readCliEventLine(line, state, wsId);
+      if (read === 'event') sawAnyEvent = true;
+      else if (read === 'skipped') skipped = true;
     }, onProgress);
+    if (!sawAnyEvent && skipped) sawAnyEvent = hasAnyCliEvent(eventsPath);
   } catch (e) {
     recordFailedFile('parser-vscode-cli', eventsPath, e);
     return null;

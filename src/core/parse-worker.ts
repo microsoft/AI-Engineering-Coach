@@ -15,7 +15,8 @@ import { flushCacheWrites, stripSessionsForMemory } from './cache';
 import { hideAccountName, redactHomePaths } from './display-path';
 import { emitResultChunks, DEFAULT_SESSION_CHUNK_SIZE } from './parse-chunking';
 import { createAckWindow, shouldSendProgressImmediately } from './parse-worker-stream';
-import { parseAllLogsAsyncDetailed, type LoadProgress } from './parser';
+import { parseAllLogsAsyncDetailed, setColdParseRunner, type LoadProgress } from './parser';
+import { PARSE_SHARD_ARG, runParseShardProcess, runShardPool, shardCountFromEnv } from './parse-shard';
 import { getParseWarningCounts, getParseWarnings, setCuriosityDetector } from './parser-shared';
 import { detectCuriosity } from './curiosity';
 import { installRuntimeDebugHooks, runtimeDebug } from './runtime-debug';
@@ -46,8 +47,16 @@ const canUseProcessChannel = typeof process.send === 'function';
 if (!port && !canUseProcessChannel) throw new Error('parse-worker: no parent channel');
 setCuriosityDetector(detectCuriosity);
 
-installRuntimeDebugHooks('parse-worker');
-runtimeDebug('parse-worker', port ? 'thread-started' : 'process-started');
+/** This script also runs as a cold-parse shard, forked by the parse worker (see parse-shard.ts). */
+const isParseShard = !port && process.argv.includes(PARSE_SHARD_ARG);
+if (isParseShard) {
+  runParseShardProcess();
+} else {
+  installRuntimeDebugHooks('parse-worker');
+  runtimeDebug('parse-worker', port ? 'thread-started' : 'process-started');
+  const shards = shardCountFromEnv(process.env.AEC_PARSE_SHARDS);
+  if (shards > 0) setColdParseRunner((items, onResult) => runShardPool(items, onResult, { script: __filename, shards }));
+}
 
 function send(msg: unknown): void {
   if (port) port.postMessage(msg);
@@ -147,7 +156,7 @@ function onMessage(handler: (msg: ParseWorkerRequest) => void | Promise<void>): 
  *  state lives inside the sampler; see worker-telemetry.ts for the (unit-tested) math. */
 const sampleTelemetry = createTelemetrySampler({ warningCounts: () => getParseWarningCounts() });
 
-onMessage(async (msg) => {
+if (!isParseShard) onMessage(async (msg) => {
   let lastProgress: LoadProgress | null = null;
   // Periodically refresh telemetry even if the parse loop goes quiet during a single large
   // workspace, so the loading screen's resource gauges keep ticking (issue #106).

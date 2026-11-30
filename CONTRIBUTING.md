@@ -131,6 +131,27 @@ helper waits for chart pixels to settle so it does not show an in-progress anima
 are preserved even if a later assertion fails; the report still marks that suite as failed.
 Existing automatic failure screenshots remain separate.
 
+### Measuring cold indexing
+
+Run `npm run build` and then `node scripts/benchmark-edit-index.mjs` to measure a large VS Code
+edit batch. Each of three runs uses synthetic logs and an empty cache. The benchmark checks the
+line counts and reports the time to receive the index, both with and without worker startup.
+To compare revisions, pass the path to another build's `parse-worker.js` as the argument.
+The benchmark does not include analytics or dashboard rendering.
+
+The parse worker parses the workspace folders and the external harnesses of a cold parse in
+forked shard processes. Each shard journals its map writes, and the worker applies the results
+in the serial parse order, so the result is the same as a serial parse. By default, the worker
+uses one shard less than the number of CPU cores, with a maximum of 16 and at most one shard for
+each 1.5 GB of memory. Set `AEC_PARSE_SHARDS` to a different count, or set it to `0` to parse
+serially. The `[parser] shard-pool` line in `runtime.log` shows the shard count, and
+`inProcess` shows the number of items that ran in the worker because a shard was lost.
+
+To compare a full rebuild of real history, use a private copy of the input directories and a
+disposable home for the worker. Use the same input paths for both builds, and delete the cache
+before each run. Compare sessions, workspaces, source records, edit counts, and parse warnings
+with the serial parse (`AEC_PARSE_SHARDS=0`) before you report a speedup.
+
 ### Maintaining regression coverage
 
 Add the regression test in the same PR as the feature or fix. Prefer the smallest layer that
