@@ -91,9 +91,12 @@ function accountName(home: string): string {
 }
 
 /** Where another account's home folder name sits in `p` (a remote, WSL or other user's home, which `~` doesn't
- *  cover): the segment after `home` or `Users` at the root of a path, a drive, a UNC share or a URI's host. */
+ *  cover): the segment after `home` or `Users` at the root of a path, a drive, a UNC share or a URI's host; or, as in
+ *  the file lists, in a WSL mount of a Windows drive (`/mnt/c/Users/x`, also behind a WSL share or a remote URI), on a
+ *  WSL path without its host, on a share named `home` or `Users`, or on a remote's Windows drive. */
 function otherHomeAccount(p: string): { start: number; end: number } | null {
-  const match = /^(?:[a-z][\w+.-]*:\/\/[^\\/]*|[\\/]{2}[^\\/?]+[\\/][^\\/]+|[A-Za-z]:)?[\\/](?:home|Users)[\\/]([^\\/]+)(?=[\\/]|$)/i.exec(p);
+  const match = /^(?:[a-z][\w+.-]*:\/\/[^\\/]*|[\\/]{2}[^\\/?]+[\\/][^\\/]+|[A-Za-z]:)?[\\/](?:home|Users)[\\/]([^\\/]+)(?=[\\/]|$)/i.exec(p)
+    ?? /^(?:(?:[a-z][\w+.-]*:\/\/[^\\/]*|[\\/]{2}[^\\/]+[\\/][^\\/]+|[\\/]wsl(?:\.localhost|\$)[\\/][^\\/]+)?[\\/]mnt[\\/][a-z]|[\\/]wsl(?:\.localhost|\$)[\\/][^\\/]+|[\\/]{2}[^\\/?]+|[a-z][\w+.-]*:\/\/[^\\/]*[\\/][a-z]:)[\\/](?:home|Users)[\\/]([^\\/]+)(?=[\\/]|$)/i.exec(p);
   if (!match) return null;
   const end = match.index + match[0].length;
   return { start: end - match[1].length, end };

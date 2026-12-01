@@ -249,3 +249,27 @@ describe('signed-in GitHub handles', () => {
       .toEqual(['web', 'web (2)', 'web (3)']);
   });
 });
+
+describe('another account\'s home on a mounted Windows drive', () => {
+  const home = '/home/dev';
+
+  it('hides it in hover paths, also behind a WSL share or a remote URI, and on a share named Users', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: '/mnt/c/Users/alex/api' },
+      { name: 'web', root: '\\\\wsl.localhost\\Ubuntu\\mnt\\c\\Users\\alex\\web' },
+      { name: 'docs', root: 'vscode-remote://wsl+Ubuntu/mnt/c/Users/alex/docs' },
+      { name: 'tools', root: '\\\\server\\Users\\alex\\tools' },
+      { name: 'data', root: '/mnt/c/data' },
+    ], home);
+    expect(shown.map(s => s.path)).toEqual([
+      '/mnt/c/Users/…/api', '\\\\wsl.localhost\\Ubuntu\\mnt\\c\\Users\\…\\web', 'vscode-remote://wsl+Ubuntu/mnt/c/Users/…/docs',
+      '\\\\server\\Users\\…\\tools', '/mnt/c/data',
+    ]);
+    expect(JSON.stringify(shown)).not.toContain('alex');
+  });
+
+  it('names the mounted home folder itself ~', () => {
+    expect(workspaceFolderName('/mnt/c/Users/alex', home)).toBe('~');
+    expect(workspaceFolderName('/mnt/c/Users/alex/api', home)).toBe('api');
+  });
+});
