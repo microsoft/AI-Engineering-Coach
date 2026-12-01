@@ -425,12 +425,14 @@ body {
 }
 
 /* ---- Main Content ---- */
+/* No max-width: the dashboard fills its editor tab or canvas at every width. Charts keep a fixed
+ * height (maintainAspectRatio: false) and card grids use auto-fit tracks, so wide panels add
+ * columns instead of stretching anything tall; prose keeps its own ch-based line-length limits. */
 #content {
   flex: 1;
   min-height: 0;
   padding: 24px 28px;
   overflow-y: auto;
-  max-width: 1200px;
 }
 
 h1 {
@@ -3235,9 +3237,6 @@ h2 {
    Achievement System (Xbox-style)
    ================================================================ */
 
-.ach-page { max-width: 900px; }
-
-/* Hero */
 .ach-hero {
   display: flex;
   align-items: center;

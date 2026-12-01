@@ -4,9 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* Loading-screen workspace background grid: a self-contained UI widget that paints one tile per
- * planned workspace, sizes the grid to the viewport, and flips tiles to "done" as each workspace
- * finishes parsing. Owns its own render state; app.ts drives it via the three exported entry
- * points. The pure layout/intensity math lives in ./loading-grid-model so it can be unit-tested. */
+ * planned workspace, sizes the grid to its container (and re-sizes it whenever that container
+ * changes size), and flips tiles to "done" as each workspace finishes parsing. Owns its own
+ * render state; app.ts drives it via the exported entry points. The pure layout/intensity math
+ * lives in ./loading-grid-model so it can be unit-tested. */
 
 import { html, render } from './render';
 import {
@@ -22,6 +23,11 @@ let workspaceDone = new Set<string>();
 let workspaceRendered = false;
 let workspaceSlotIndex = new Map<number, number>();
 let loadingGridResizeBound = false;
+/** Watches the tile field itself: its width also changes without a window resize, for example
+ *  while the sidebar animates its width as loading mode starts or ends. */
+let containerObserver: ResizeObserver | null = null;
+let observedContainer: Element | null = null;
+let layoutFrame = 0;
 let workspaceGroupSlots = new Map<string, number[]>();
 /** Done flag per grid position, and the first position still pending (the "now" tile). */
 let positionDone = new Uint8Array(0);
@@ -78,12 +84,41 @@ export function renderWorkspaceGrid(plan: string[]): void {
   render(html`<div class="loading-bg-grid" id="loading-bg-grid" aria-hidden="true">${gridCells}</div>`, container);
   container.style.display = '';
 
-  requestAnimationFrame(() => layoutWorkspaceGrid());
+  scheduleGridLayout();
+  observeContainer(container);
+}
 
-  if (!loadingGridResizeBound) {
-    window.addEventListener('resize', layoutWorkspaceGrid);
-    loadingGridResizeBound = true;
+/** Lay the grid out on the next frame; several size changes in one frame cost one layout. */
+function scheduleGridLayout(): void {
+  if (layoutFrame) return;
+  layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = 0;
+    layoutWorkspaceGrid();
+  });
+}
+
+function observeContainer(container: HTMLElement): void {
+  if (typeof ResizeObserver === 'undefined') {
+    if (!loadingGridResizeBound) {
+      window.addEventListener('resize', scheduleGridLayout);
+      loadingGridResizeBound = true;
+    }
+    return;
   }
+  if (observedContainer === container) return;
+  containerObserver ??= new ResizeObserver(() => scheduleGridLayout());
+  if (observedContainer) containerObserver.unobserve(observedContainer);
+  containerObserver.observe(container);
+  observedContainer = container;
+}
+
+/** Stop watching the tile field (the dashboard replaced the loading screen). */
+export function disposeWorkspaceGrid(): void {
+  containerObserver?.disconnect();
+  containerObserver = null;
+  observedContainer = null;
+  if (layoutFrame) cancelAnimationFrame(layoutFrame);
+  layoutFrame = 0;
 }
 
 export function updateWorkspaceCell(workspaceKey: string, detail?: string): void {

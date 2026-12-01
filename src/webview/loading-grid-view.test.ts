@@ -11,8 +11,9 @@
  * from app.ts is provably behavior-preserving.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderWorkspaceGrid, updateWorkspaceCell, layoutWorkspaceGrid } from './loading-grid-view';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { renderWorkspaceGrid, updateWorkspaceCell, layoutWorkspaceGrid, disposeWorkspaceGrid } from './loading-grid-view';
+import { computeGridDimensions } from './loading-grid-model';
 
 function planKey(order: number, workspaceKey: string, size: number): string {
   return JSON.stringify({ order, date: `2026-01-0${order + 1}`, wsId: `WS ${workspaceKey}`, workspaceKey, size });
@@ -102,6 +103,66 @@ describe('layoutWorkspaceGrid', () => {
   it('does not throw when the grid is absent', () => {
     document.body.innerHTML = '<div id="loading-tile-bg"></div>';
     expect(() => layoutWorkspaceGrid()).not.toThrow();
+  });
+});
+
+/** A ResizeObserver stand-in that lets the tests fire the callback by hand. */
+class FakeResizeObserver implements ResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  readonly observed = new Set<Element>();
+  disconnected = false;
+  constructor(private readonly callback: ResizeObserverCallback) { FakeResizeObserver.instances.push(this); }
+  observe(el: Element): void { this.observed.add(el); }
+  unobserve(el: Element): void { this.observed.delete(el); }
+  disconnect(): void { this.observed.clear(); this.disconnected = true; }
+  fire(): void { this.callback([], this); }
+}
+
+function sizeContainer(width: number, height: number): void {
+  const container = document.getElementById('loading-tile-bg')!;
+  Object.defineProperty(container, 'clientWidth', { configurable: true, value: width });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: height });
+}
+const gridCols = () => document.getElementById('loading-bg-grid')!.style.getPropertyValue('--bg-cols');
+const largePlan = Array.from({ length: 600 }, (_, order) => planKey(order, `ws-${order}`, 10));
+
+describe('container resizes', () => {
+  beforeEach(() => {
+    FakeResizeObserver.instances = [];
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    disposeWorkspaceGrid();
+  });
+  afterEach(() => {
+    disposeWorkspaceGrid();
+    vi.unstubAllGlobals();
+  });
+
+  it('re-lays the grid out when its container widens without a window resize', () => {
+    // The sidebar animates its width as loading mode starts, so the tile field widens after the
+    // first layout while the window keeps its size.
+    sizeContainer(800, 900);
+    renderWorkspaceGrid(largePlan);
+    const narrowCols = gridCols();
+    sizeContainer(1900, 900);
+    for (const observer of FakeResizeObserver.instances) observer.fire();
+    expect(Number(gridCols())).toBeGreaterThan(Number(narrowCols));
+    expect(gridCols()).toBe(String(computeGridDimensions(largePlan.length, 1900, 900)!.cols));
+  });
+
+  it('watches a replacement container and stops watching once disposed', () => {
+    sizeContainer(800, 900);
+    renderWorkspaceGrid(largePlan);
+    const first = document.getElementById('loading-tile-bg')!;
+    document.body.innerHTML = '<div id="loading-tile-bg"></div>';
+    sizeContainer(800, 900);
+    renderWorkspaceGrid(largePlan);
+    const second = document.getElementById('loading-tile-bg')!;
+    const [observer] = FakeResizeObserver.instances;
+    expect(FakeResizeObserver.instances).toHaveLength(1);
+    expect([...observer.observed]).toEqual([second]);
+    expect(observer.observed.has(first)).toBe(false);
+    disposeWorkspaceGrid();
+    expect(observer.disconnected).toBe(true);
   });
 });
 

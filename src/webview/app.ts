@@ -14,7 +14,7 @@ import {
 } from '../core/types';
 import { FF_TOKEN_REPORTING_ENABLED } from '../core/constants';
 import { $, $$, rpc, destroyCharts, initMessageListener, withErrorBoundary, vscode } from './shared';
-import { renderWorkspaceGrid, updateWorkspaceCell } from './loading-grid-view';
+import { disposeWorkspaceGrid, renderWorkspaceGrid, updateWorkspaceCell } from './loading-grid-view';
 import {
   disposeLoadingScreen,
   isLoadingScreenMounted,
@@ -256,6 +256,7 @@ function onDataReady(currentWorkspace: string, skipped?: { skippedFiles: number;
   void Promise.allSettled([refreshGitHubAppSnapshot(), loadCapabilities(), holdDone]).then(async () => {
     if (holdMs > 0) await leaveLoadingScreen();
     disposeLoadingScreen();
+    disposeWorkspaceGrid();
     navigateTo(currentPage);
     if (holdMs > 0) document.getElementById('content')?.classList.add('content-enter');
     maybeShowSkippedBanner();
