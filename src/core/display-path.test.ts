@@ -268,7 +268,13 @@ describe('another account\'s home on a mounted Windows drive', () => {
     expect(JSON.stringify(shown)).not.toContain('alex');
   });
 
-  it('names the mounted home folder itself ~', () => {
+  it('names a window opened on another account\'s home as its sessions are named, from its folder', () => {
+    expect(currentWorkspaceName('alex', '/home/dev', [], '/mnt/c/Users/alex')).toBe('~');
+    expect(currentWorkspaceName('alex', '/home/dev', [], '/home/alex')).toBe('~');
+    expect(currentWorkspaceName('Shop (Workspace)', '/home/dev')).toBe('Shop (Workspace)');
+  });
+
+  it('names a mounted home folder itself ~', () => {
     expect(workspaceFolderName('/mnt/c/Users/alex', home)).toBe('~');
     expect(workspaceFolderName('/mnt/c/Users/alex/api', home)).toBe('api');
   });

@@ -31,6 +31,15 @@ export { DashboardSidebarProvider } from './panel-sidebar';
 /** Upper bound for the Copilot availability probe; the webview's first page render waits for it. */
 const CAPABILITY_PROBE_TIMEOUT_MS = 3_000;
 
+/** The open window's workspace name as its sessions are named, for the Current filter: from its folder when it has
+ *  one (not a multi-root `.code-workspace`), else from the window name. */
+function openWorkspaceName(): string {
+  const folders = vscode.workspace.workspaceFolders;
+  const folder = !vscode.workspace.workspaceFile && folders?.length === 1 ? folders[0].uri : undefined;
+  const root = folder ? (folder.scheme === 'file' ? folder.fsPath : folder.path) : undefined;
+  return currentWorkspaceName(vscode.workspace.name ?? '', os.homedir(), signedInHandles(), root);
+}
+
 export class DashboardPanel {
   private static instance: DashboardPanel | undefined;
   private static readonly viewType = 'aiEngineerCoach';
@@ -216,7 +225,7 @@ export class DashboardPanel {
     const publishReady = () => {
       this.updateSidebarStats();
       this.dataReady = true;
-      safePost({ type: 'dataReady', currentWorkspace: currentWorkspaceName(vscode.workspace.name ?? '', os.homedir(), signedInHandles()), ...this.skippedCounts() });
+      safePost({ type: 'dataReady', currentWorkspace: openWorkspaceName(), ...this.skippedCounts() });
       const pendingMessages = this.pendingMessages;
       this.pendingMessages = [];
       for (const message of pendingMessages) this.handleMessage(message);
@@ -329,7 +338,7 @@ export class DashboardPanel {
       this.pageLoaded = true;
       if (this.pendingPage !== undefined) return this.replacePage();
       if (this.dataReady) {
-        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: currentWorkspaceName(vscode.workspace.name ?? '', os.homedir(), signedInHandles()), ...this.skippedCounts() });
+        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: openWorkspaceName(), ...this.skippedCounts() });
       } else if (this.lastProgress) {
         this.panel.webview.postMessage({ type: 'progress', ...this.lastProgress });
       }

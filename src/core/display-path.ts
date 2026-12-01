@@ -148,8 +148,12 @@ export function workspaceFolderName(root: string, home: string, handles: readonl
 }
 
 /** The open window's name in the form sessions are named by, so the Current workspace filter still finds a window
- *  opened on the home folder (its name, the account name, becomes `~`) or on a folder named with a GitHub handle. */
-export function currentWorkspaceName(windowName: string, home: string, handles: readonly string[] = []): string {
+ *  opened on the home folder (its name, the account name, becomes `~`) or on a folder named with a GitHub handle. When
+ *  the window has one folder, `root`, it is named from that folder exactly as its sessions are (another account's
+ *  home is `~` too); the window name is the fallback, for a multi-root workspace. */
+export function currentWorkspaceName(windowName: string, home: string, handles: readonly string[] = [], root?: string): string {
+  const fromRoot = root ? workspaceFolderName(root, home, handles) : '';
+  if (fromRoot) return fromRoot;
   return windowName ? hideHandle(hideHomeName(windowName, accountName(home)), handles) : '';
 }
 

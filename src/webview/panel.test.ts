@@ -157,6 +157,20 @@ describe('dashboard startup', () => {
     }
   });
 
+  it('names a window opened on another account\'s home from its folder, as its sessions are named', async () => {
+    const workspace = (await import('vscode')).workspace as { name?: string; workspaceFolders?: unknown };
+    workspace.name = 'alex';
+    workspace.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/mnt/c/Users/alex', path: '/mnt/c/Users/alex' } }];
+    try {
+      panelCache.store(result, new Analyzer([]));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady', currentWorkspace: '~' })));
+    } finally {
+      workspace.name = 'test-workspace';
+      workspace.workspaceFolders = undefined;
+    }
+  });
+
   it('starts a fresh sync after closing a cached dashboard', async () => {
     panelCache.store(result, new Analyzer([]));
     DashboardPanel.createOrShow(context.extensionUri, context);
