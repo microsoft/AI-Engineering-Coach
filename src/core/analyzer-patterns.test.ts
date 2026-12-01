@@ -3,7 +3,10 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
+import * as path from 'path';
 import { describe, it, expect } from 'vitest';
+import { Analyzer } from './analyzer';
 import { PatternsAnalyzer } from './analyzer-patterns';
 import { Session, SessionRequest } from './types/session-types';
 import type { PatternContribution } from './types/analytics-types';
@@ -372,6 +375,28 @@ describe('PatternsAnalyzer', () => {
       });
       expect(result.projects[0].languages).toEqual(['python', 'typescript']);
       expect(result.turnBasis).toEqual({ humanTurns: 1, automatedTurns: 4, automatedByKind: { subagent: 1, autopilot: 2, agent: 1 } });
+    });
+  });
+
+  describe('hot files', () => {
+    const ts = new Date('2024-03-13T10:00:00').getTime();
+    const root = path.join(os.homedir(), 'work', 'shop');
+
+    it('shows hot files relative to the workspace folder, telling same-named files apart', () => {
+      const core = path.join(root, 'src', 'core', 'cart.ts');
+      const editedFiles = [core, core, path.join(root, 'src', 'ui', 'cart.ts'), path.join(os.homedir(), 'notes.md')];
+      const session = makeSession({ workspaceName: 'shop', workspaceRootPath: root, lastMessageDate: ts, requests: [makeRequest({ timestamp: ts, editedFiles })] });
+      const [project] = createAnalyzer([session]).getProjectOverview().projects;
+      expect(project.topFiles).toEqual(['src/core/cart.ts', 'src/ui/cart.ts', '~/notes.md']);
+      expect(project.topFiles.join()).not.toContain(path.basename(os.homedir()));
+    });
+
+    it('finds an editor chat\'s workspace folder in the parse result\'s roots', () => {
+      const editedFiles = [path.join(root, 'src', 'app.ts')];
+      const session = makeSession({ sessionId: 'chat', workspaceName: 'shop', lastMessageDate: ts, requests: [makeRequest({ timestamp: ts, editedFiles })] });
+      const [project] = new Analyzer([session], new Map(), undefined, new Map([['chat', root]])).getProjectOverview().projects;
+
+      expect(project.topFiles).toEqual(['src/app.ts']);
     });
   });
 

@@ -41,6 +41,7 @@ A table shows how context is provided across each harness (VS Code, Claude, etc.
 - Skills and tools usage percentage
 - Average context per request
 
+Click a harness for its breakdown: modes, models, tools and the files referenced most often. A referenced file inside its workspace folder is shown relative to that folder (`src/app.ts`), any other file from `~` for your home folder; the same path in two workspaces gets the workspace's name in front (`api/src/app.ts`).
 ### Workspace Context Map
 
 A treemap visualization where tile size represents request volume and tile color represents the instruction quality score. This lets you spot which workspaces get the most AI usage and which ones lack proper context configuration.

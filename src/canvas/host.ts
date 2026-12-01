@@ -15,6 +15,7 @@ import * as path from 'path';
 import { fork } from 'child_process';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { Analyzer } from '../core/analyzer';
+import { workspaceRootsOf } from '../core/analyzer-base';
 import { findLogsDirs, parseAllLogsViaWorker, type LoadProgress, type ParseResult } from '../core/parser';
 import { getRpcHandler } from '../webview/panel-rpc';
 import { pickProgressTotals } from '../webview/panel-progress-throttle';
@@ -238,7 +239,7 @@ export function createCanvasHost(options: CanvasHostOptions): CanvasHost {
           fork: forkNode,
         });
         parseResult = result;
-        analyzer = new Analyzer(result.sessions, result.editLocIndex, result.workspaces);
+        analyzer = new Analyzer(result.sessions, result.editLocIndex, result.workspaces, workspaceRootsOf(result.sessionSourceIndex));
         sendProgress({ phase: 4, pct: 90, detail: 'Computing analytics' });
         await analyzer.warmUp((_phase, detail, pct) => {
           sendProgress({ phase: 4, pct: 90 + pct / 10, detail });

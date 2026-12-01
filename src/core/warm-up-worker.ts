@@ -22,7 +22,7 @@ if (!port) throw new Error('warm-up-worker: must run as a worker thread or forke
 port.on('message', (msg) => {
   try {
     if (!isWarmUpWorkerRequest(msg)) throw new Error('Invalid warm-up worker payload');
-    const analyzer = new Analyzer(msg.sessions, msg.editLocIndex, msg.workspaces);
+    const analyzer = new Analyzer(msg.sessions, msg.editLocIndex, msg.workspaces, msg.workspaceRoots);
     const antiPatterns = analyzer.getAntiPatterns();
     const configHealth = analyzer.getConfigHealth();
 

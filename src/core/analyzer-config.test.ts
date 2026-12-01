@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
+import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigAnalyzer } from './analyzer-config';
 import type { ConfigFileInfo, Session, SessionRequest, Workspace } from './types';
@@ -371,6 +373,21 @@ describe('ConfigAnalyzer', () => {
     expect(result.contextProvisionByHarness['VS Code'].topModels).toEqual([{ model: 'gpt-4', count: 2 }]);
     expect(result.contextProvisionByHarness['VS Code'].topTools).toEqual([{ tool: 'grep', count: 1 }]);
     expect(result.contextProvisionByHarness['VS Code'].topReferencedFiles).toEqual([{ file: 'src/a.ts', count: 1 }]);
+  });
+
+  it('lists referenced files relative to their workspace folder, never by the home path', () => {
+    const root = path.join(os.homedir(), 'work', 'shop');
+    const requests = [
+      makeRequest({ requestId: 'req-1', referencedFiles: [path.join(root, 'src', 'cart.ts'), path.join(os.homedir(), 'notes', 'todo.md')] }),
+      makeRequest({ requestId: 'req-2', referencedFiles: ['src/cart.ts'] }),
+    ];
+    const editorChat = makeSession({ sessionId: 'chat', workspaceName: 'shop', requestCount: 60, requests });
+    const analyzer = new ConfigAnalyzer([editorChat], new Map(), new Map([['ws-1', makeWorkspace()]]), { workspaceRoots: new Map([['chat', root]]) });
+
+    const files = analyzer.getConfigHealth().contextProvisionByHarness['VS Code'].topReferencedFiles;
+
+    expect(files).toEqual([{ file: 'src/cart.ts', count: 2 }, { file: '~/notes/todo.md', count: 1 }]);
+    expect(JSON.stringify(files)).not.toContain(path.basename(os.homedir()));
   });
 
   it('separates context provision by harness type', () => {

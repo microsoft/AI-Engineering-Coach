@@ -15,6 +15,20 @@ import {
   type InstalledBuild,
 } from '../fixtures';
 
+/** Fails when a shown string holds the home folder, in either separator style or as a URI path. */
+function assertNoHomePath(shown: string[], home: string): void {
+  const decoded = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+  const normalized = (s: string) => decoded(s).replaceAll('\\', '/').toLowerCase();
+  const leaks = shown.filter(s => normalized(s).includes(normalized(home)));
+  assert.deepEqual(leaks, [], 'File lists should not show the home folder');
+}
+
+/** Every listed file is shown relative to its synthetic project folder: `src/<session>/<file>`. */
+function assertRelativeFiles(files: string[], count: number): void {
+  assert.equal(files.length, count, `Expected ${count} files: ${files.join(' | ')}`);
+  for (const file of files) assert.match(file, /^src\/[a-z-]+-day-\d\/[a-z_.]+$/);
+}
+
 describe('Packaged VSIX with synthetic sessions', () => {
   const dashboard = new Dashboard();
   const { root, timestamp } = scenarioContext();
@@ -92,8 +106,29 @@ describe('Packaged VSIX with synthetic sessions', () => {
     for (const project of PROJECT_NAMES) await dashboard.waitForText('#tabProjects .proj-name', project, true);
     await dashboard.waitForText('#tabProjects .proj-requests', '21 prompts', true);
     await dashboard.waitForText('#tabProjects .proj-loc', '105 LoC', true);
+    // Hot files are relative to each workspace folder.
+    await dashboard.waitForText('#tabProjects .proj-top-files', `src/${PROJECT_NAMES[0]}-day-`);
+    assertRelativeFiles(await dashboard.labels('#tabProjects .proj-top-files code'), 9);
+    assertNoHomePath(await dashboard.shownStrings('#tabProjects'), fixturePaths(root).home);
     await dashboard.expectHealthy();
     await dashboard.snapshot('05-patterns-projects', 'Patterns: TypeScript, Python and Go project summaries');
+  });
+
+  it('lists referenced files relative to their workspace, never by the home folder', async () => {
+    // Context Quality is the default tab.
+    await dashboard.click('#sidebar [data-page="config-health"]');
+    await dashboard.click('.ctx-provision-row');
+    // Read from the page, not the screen: on a small window the list is below the fold.
+    let files: string[] = [];
+    await VSBrowser.instance.driver.wait(async () => {
+      files = await dashboard.labels('#ctxProvisionDetailPanel', 'Top Referenced Files');
+      return files.length > 0;
+    }, 30_000, 'Expected the Top Referenced Files list');
+    assertRelativeFiles(files, 5);
+    assertNoHomePath(await dashboard.shownStrings('#ctxProvisionDetailPanel'), fixturePaths(root).home);
+    await dashboard.expectHealthy();
+    await dashboard.scrollTo('#ctxProvisionDetailPanel');
+    await dashboard.snapshot('05-context-files', 'Context Health: top referenced files, relative to each synthetic project');
   });
 
   it('reloads changed files without retaining stale results or duplicating sessions', async () => {

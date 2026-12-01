@@ -83,6 +83,18 @@ describe('desktop test fixtures', () => {
       expect(projects.map(project => project.totalRequests)).toEqual([21, 21, 21]);
       expect(projects.map(project => project.estimatedLoc)).toEqual([105, 105, 105]);
     });
+
+    it('lists hot and referenced files relative to each workspace folder, never by the home folder', async () => {
+      await prepareFixtures(root, timestamp, true);
+      const { parseAllLogs } = await import('../../src/core/parser');
+      const [{ Analyzer }, { workspaceRootsOf }] = await Promise.all([import('../../src/core/analyzer'), import('../../src/core/analyzer-base')]);
+      const parsed = parseAllLogs([fixturePaths(root).logs]);
+      const analyzer = new Analyzer(parsed.sessions, parsed.editLocIndex, parsed.workspaces, workspaceRootsOf(parsed.sessionSourceIndex));
+      const shown = [...analyzer.getProjectOverview().projects.flatMap(project => project.topFiles),
+        ...analyzer.getConfigHealth().contextProvisionByHarness['Local Agent'].topReferencedFiles.map(f => f.file)];
+      expect(shown).toHaveLength(9 + 5);
+      for (const file of shown) expect(file).toMatch(/^src\/[a-z-]+-day-\d\/[a-z_.]+$/);
+    });
   });
 
   describe('session family fixture', () => {

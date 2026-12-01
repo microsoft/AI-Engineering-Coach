@@ -311,6 +311,31 @@ export class Dashboard {
     await this.waitForText('#content h1', heading, true);
   }
 
+  /** Each element's text for `selector`, or the labels (`data-tip`) of the rank list titled `listTitle` in it. */
+  async labels(selector: string, listTitle?: string): Promise<string[]> {
+    const element = await this.webview.findWebElement(By.css(selector));
+    return VSBrowser.instance.driver.executeScript((root: HTMLElement, all: string, title: string | null) => {
+      if (!title) return [...root.ownerDocument.querySelectorAll(all)].map(node => node.textContent ?? '');
+      const list = [...root.querySelectorAll('div')].find(node => node.firstElementChild?.textContent === title);
+      return list ? [...list.querySelectorAll('[data-tip]')].map(node => node.getAttribute('data-tip') ?? '') : [];
+    }, element, selector, listTitle ?? null);
+  }
+
+  /** The text and the title, data-tip and aria-label values inside `selector`, for privacy checks. */
+  async shownStrings(selector: string): Promise<string[]> {
+    const element = await this.webview.findWebElement(By.css(selector));
+    return VSBrowser.instance.driver.executeScript((root: HTMLElement) => {
+      const shown = [root.textContent ?? ''];
+      for (const node of [root, ...root.querySelectorAll('*')]) {
+        for (const attribute of ['title', 'data-tip', 'aria-label']) {
+          const value = node.getAttribute(attribute);
+          if (value) shown.push(value);
+        }
+      }
+      return shown;
+    }, element);
+  }
+
   async expectHealthy(): Promise<void> {
     const problems = await this.webview.findWebElements(By.css('.error-boundary, .error, .loading-screen, .loading-spinner'));
     for (const problem of problems) {
