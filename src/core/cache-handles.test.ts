@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { panelCache } from '../webview/panel-cache';
+import { Analyzer } from './analyzer';
 import { clearCache, flushCacheWrites, getMemoryCache, loadCacheData, saveCacheData, setMemoryCache, type ParseResult } from './cache';
 import { createSession } from './parser-shared';
 
@@ -45,5 +47,19 @@ describe('cache and signed-in GitHub handles', () => {
     expect(getMemoryCache()).not.toBeNull();
     signedIn.handles = ['octo-dev'];
     expect(getMemoryCache()).toBeNull();
+  });
+
+  it('keeps the handles a parse started with, so signing in during it parses again next time', async () => {
+    const result: ParseResult = { workspaces: new Map(), sessions: [], editLocIndex: new Map(), sessionSourceIndex: new Map() };
+    // Signed in after the parse started (signed out) and before it saved.
+    signedIn.handles = ['octo-dev'];
+    await saveCacheData(result, { '/logs/ws': { chatCount: 1, chatMaxMtime: 1, editCount: 0, editMaxMtime: 0 } }, '');
+    await flushCacheWrites();
+    expect(await loadCacheData()).toBeNull();
+    setMemoryCache(result, {}, '');
+    expect(getMemoryCache()).toBeNull();
+    panelCache.store(result, new Analyzer([]), Promise.resolve(), { handles: '' });
+    expect(panelCache.current).toBe(false);
+    panelCache.clear();
   });
 });

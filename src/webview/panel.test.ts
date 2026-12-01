@@ -357,7 +357,7 @@ describe('progress totals on reopen', () => {
     let finish = () => {};
     // Totals the parse reported are stored with the cache; reopening reuses them instead of
     // counting every session again on the extension host.
-    panelCache.store(withTotals, new Analyzer([]), new Promise<void>(resolve => { finish = resolve; }), { requests: 2, toolCalls: 0, linesOfCode: 0, filesEdited: 0 });
+    panelCache.store(withTotals, new Analyzer([]), new Promise<void>(resolve => { finish = resolve; }), { totals: { requests: 2, toolCalls: 0, linesOfCode: 0, filesEdited: 0 } });
     DashboardPanel.createOrShow(context.extensionUri, context);
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4 })));
     expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4, sessions: 1, requests: 2, toolCalls: 0 }));
@@ -370,7 +370,7 @@ describe('progress totals on reopen', () => {
 
   it('reuses the stored totals on reopen rather than recounting sessions', async () => {
     // The stored totals differ from what a recount of these (empty) sessions would give.
-    panelCache.store(result, new Analyzer([]), Promise.resolve(), { requests: 4210, toolCalls: 12004 });
+    panelCache.store(result, new Analyzer([]), Promise.resolve(), { totals: { requests: 4210, toolCalls: 12004 } });
     DashboardPanel.createOrShow(context.extensionUri, context);
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4, requests: 4210, toolCalls: 12004 })));
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady' })));

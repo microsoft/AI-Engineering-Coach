@@ -9,7 +9,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { Workspace } from './types';
-import { ParseContext, prefetchCache, stripSingleSession, maybeForceGc, recordFailedFile, resetParseWarnings, resetParseTiming, getParseTiming, getParseWarningCounts, addParseTimingState, addParseWarningCounts, appendParseWarnings } from './parser-shared';
+import { ParseContext, prefetchCache, stripSingleSession, maybeForceGc, recordFailedFile, resetParseWarnings, resetParseTiming, getParseTiming, getParseWarningCounts, addParseTimingState, addParseWarningCounts, appendParseWarnings, signedInHandlesKey } from './parser-shared';
 import { LOAD_PHASES, phasePct, SLOW_ITEM_MS, type LoadItem, type LoadItemKind } from './load-phases';
 import { displayFolderName, hideAccountName, shortenHomePath } from './display-path';
 import { EditLocIndex, replayEditLocOps } from './edit-loc-diff';
@@ -1043,7 +1043,9 @@ export function parseAllLogs(logsDirs: string[]): ParseResult {
 export async function parseAllLogsAsyncDetailed(
   logsDirs: string[],
   onProgress?: ProgressCallback,
-): Promise<{ result: ParseResult; dirMetas: DirMetas }> {
+): Promise<{ result: ParseResult; dirMetas: DirMetas; handles: string }> {
+  // Names parsed from here on drop these handles; the caches are saved under them, not the ones at the end.
+  const handles = signedInHandlesKey();
 
   const report: ReportProgress = (p) => {
     if (onProgress) onProgress({ detail: '', pct: pct(p.phase, 0), sessions: 0, ...p });
@@ -1068,14 +1070,14 @@ export async function parseAllLogsAsyncDetailed(
   const currentMetas = await computeDirMetasAsync(logsDirs);
 
   const memoryHit = await tryMemoryCache(logsDirs, currentMetas, onProgress, report);
-  if (memoryHit) return memoryHit;
+  if (memoryHit) return { ...memoryHit, handles };
 
   report({ phase: 1, detail: 'Loading disk cache', pct: pct(1, 0.5) });
   await yieldToLoop();
   // Read once: the 150 MB file is the slowest part of a load that finds a changed folder.
   const cached = await loadCacheData();
   const diskHit = cached ? await tryDiskCache(logsDirs, currentMetas, cached, onProgress, report) : null;
-  if (diskHit) return diskHit;
+  if (diskHit) return { ...diskHit, handles };
 
   if (cached) {
     const { stale, removed } = findStaleDirs(currentMetas, cached.dirMetas);
@@ -1175,11 +1177,11 @@ export async function parseAllLogsAsyncDetailed(
     sortParseResult(result);
     reportParseTotals(report, result);
     stripSessionsForMemory(result.sessions);
-    setMemoryCache(result, currentMetas);
+    setMemoryCache(result, currentMetas, handles);
     // Written in the background; parse-worker.ts flushes it before reporting `done`.
-    void saveCacheData(result, currentMetas);
+    void saveCacheData(result, currentMetas, handles);
     logParseBreakdown('incremental');
-    return { result, dirMetas: currentMetas };
+    return { result, dirMetas: currentMetas, handles };
   }
 
   report({ phase: 2, detail: 'Cold parse', pct: pct(2, 0) });
@@ -1198,11 +1200,11 @@ export async function parseAllLogsAsyncDetailed(
   sortParseResult(result);
   reportParseTotals(report, result);
   stripSessionsForMemory(result.sessions);
-  setMemoryCache(result, currentMetas);
+  setMemoryCache(result, currentMetas, handles);
   // Written in the background; parse-worker.ts flushes it before reporting `done`.
-  void saveCacheData(result, currentMetas);
+  void saveCacheData(result, currentMetas, handles);
   logParseBreakdown('cold');
-  return { result, dirMetas: currentMetas };
+  return { result, dirMetas: currentMetas, handles };
 }
 
 export async function parseAllLogsAsync(

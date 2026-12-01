@@ -11,7 +11,7 @@ import * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
 import { saveSidebarStats } from '../core/cache';
 import { currentWorkspaceName } from '../core/display-path';
-import { signedInHandles } from '../core/parser-shared';
+import { signedInHandles, signedInHandlesKey } from '../core/parser-shared';
 import { clearCache, findLogsDirs, parseAllLogsViaWorker, ParseResult, type LoadProgress } from '../core/parser';
 import { hasExternalHarnessSources } from '../core/parser-harnesses';
 import { runtimeDebug } from '../core/runtime-debug';
@@ -189,6 +189,8 @@ export class DashboardPanel {
   private async loadData(forceReload = false): Promise<void> {
     this.loading = true;
     const t0 = Date.now();
+    // The handles names are parsed without from now on; a sign-in during the load must not mark them current.
+    const handles = signedInHandlesKey();
     runtimeDebug('panel', 'loadData-start');
     const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -301,7 +303,7 @@ export class DashboardPanel {
         });
       }, fork);
       const { sessions: _sessions, ...parseTotals } = pickProgressTotals(this.lastProgress);
-      panelCache.store(this.parseResult, this.analyzer, analyticsReady, parseTotals);
+      panelCache.store(this.parseResult, this.analyzer, analyticsReady, { totals: parseTotals, handles });
       await analyticsReady;
       const warmUpMs = Date.now() - tWarmUp;
       runtimeDebug('panel', 'warmUp-done', `elapsedMs=${Date.now() - t0}`);

@@ -32,6 +32,8 @@ export function isRetryableWorkerError(message: string): boolean {
 /** The worker's `done` message is the chunking done payload plus worker-only dir fingerprints. */
 type WorkerDoneMessagePayload = WorkerDonePayload & {
   dirMetas: DirMetas;
+  /** The signed-in handles key when the parse started (see `signedInHandlesKey`). */
+  handles?: string;
   parseWarnings?: ParseWarning[];
   parseWarningCounts?: { skippedFiles: number; skippedLines: number };
 };
@@ -172,7 +174,7 @@ export async function parseAllLogsViaWorker(
               sessionSourceIndex: assembled.sessionSourceIndex,
               parseWarnings: msg.payload.parseWarningCounts ?? { skippedFiles: 0, skippedLines: 0 },
             };
-            setMemoryCache(result, msg.payload.dirMetas);
+            setMemoryCache(result, msg.payload.dirMetas, msg.payload.handles);
             // Child already sent the stripped representation, but keep this idempotent.
             stripSessionsForMemory(result.sessions);
             resolve(result);

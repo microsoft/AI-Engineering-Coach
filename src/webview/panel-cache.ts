@@ -26,12 +26,13 @@ class PanelCache {
   /** False once the signed-in GitHub handles changed: the stored workspace names may keep a handle, so reload. */
   get current(): boolean { return this.handles === signedInHandlesKey(); }
 
-  store(result: ParseResult, analyzer: Analyzer, analyticsReady: Promise<void> = Promise.resolve(), totals: StoredTotals = {}): void {
+  /** `handles`: the signed-in handles key when the parse started (see `signedInHandlesKey`). */
+  store(result: ParseResult, analyzer: Analyzer, analyticsReady: Promise<void> = Promise.resolve(), { totals = {}, handles = signedInHandlesKey() }: { totals?: StoredTotals; handles?: string } = {}): void {
     this.parseResult = result;
     this.analyzer = analyzer;
     this.analytics = analyticsReady;
     this.parseTotals = totals;
-    this.handles = signedInHandlesKey();
+    this.handles = handles;
   }
 
   clear(): void {

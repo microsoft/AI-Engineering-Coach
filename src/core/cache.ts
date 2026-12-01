@@ -136,8 +136,9 @@ export function getMemoryCache(): CacheData | null {
   return memoryCache && memoryCache.handles === signedInHandlesKey() ? memoryCache : null;
 }
 
-export function setMemoryCache(result: ParseResult, dirMetas: DirMetas): void {
-  memoryCache = { result, dirMetas, handles: signedInHandlesKey() };
+/** `handles`: the signed-in handles key when the parse started (see `signedInHandlesKey`). */
+export function setMemoryCache(result: ParseResult, dirMetas: DirMetas, handles = signedInHandlesKey()): void {
+  memoryCache = { result, dirMetas, handles };
 }
 
 /* ---- Compute per-workspace-dir fingerprints ---- */
@@ -356,7 +357,8 @@ function startCacheWrite(payload: CacheWritePayload): Promise<CacheWriteOutcome>
  * The write outlives this call: a worker whose parent terminates it must first await
  * flushCacheWrites(), or the write dies with it.
  */
-export function saveCacheData(result: ParseResult, dirMetas: DirMetas): Promise<boolean> {
+/** `handles`: the signed-in handles key when the parse started, so a sign-in during the parse doesn't label names *  parsed before it as current. */
+export function saveCacheData(result: ParseResult, dirMetas: DirMetas, handles = signedInHandlesKey()): Promise<boolean> {
   const started = Date.now();
   let write: Promise<CacheWriteOutcome>;
   try {
@@ -375,7 +377,7 @@ export function saveCacheData(result: ParseResult, dirMetas: DirMetas): Promise<
       ),
       sessionSourceIndex: Array.from(result.sessionSourceIndex.entries()),
     };
-    const meta = { version: CACHE_VERSION, dirMetas, handles: signedInHandlesKey(), savedAt: Date.now() };
+    const meta = { version: CACHE_VERSION, dirMetas, handles, savedAt: Date.now() };
     write = startCacheWrite({
       cacheFile: path.join(dir, 'parsed.json'),
       metaFile: path.join(dir, 'meta.json'),
