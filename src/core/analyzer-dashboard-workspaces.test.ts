@@ -6,6 +6,7 @@
 import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
+import { Analyzer } from './analyzer';
 import { DashboardAnalyzer } from './analyzer-dashboard';
 import { createRequest, createSession } from './parser-shared';
 import type { Session } from './types';
@@ -45,5 +46,16 @@ describe('getWorkspaceBreakdown', () => {
     ], new Map()).getWorkspaceBreakdown(undefined, s => s.workspaceRootPath ?? editorRoots.get(s.sessionId));
     expect(result.labels).toEqual(['team-a/api', 'team-b/api']);
     expect(result.values).toEqual([4, 2]);
+  });
+
+  it('gives the root lookup its own cache entry, whatever was asked first', () => {
+    const roots = new Map([['e1', path.join(home, 'team-a', 'api')], ['e2', path.join(home, 'team-b', 'api')]]);
+    const analyzer = new Analyzer([
+      workspaceSession({ id: 'e1', name: 'api', harness: 'Local Agent', turns: 2 }),
+      workspaceSession({ id: 'e2', name: 'api', harness: 'Local Agent', turns: 1 }),
+    ], new Map());
+    expect(analyzer.getWorkspaceBreakdown().labels).toEqual(['api']);
+    expect(analyzer.getWorkspaceBreakdown(undefined, s => roots.get(s.sessionId)).labels).toEqual(['team-a/api', 'team-b/api']);
+    expect(analyzer.getWorkspaceBreakdown().labels).toEqual(['api']);
   });
 });

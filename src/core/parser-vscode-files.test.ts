@@ -317,7 +317,10 @@ describe('parseCLIWorkspaceName', () => {
     expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
     expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe('\\\\?\\C:\\Users\\dev\\source\\my-cli-app');
     fs.writeFileSync(wsYaml, 'cwd: \\\\box\\share\\my-cli-app\n');
-    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe('\\\\box\\share\\my-cli-app');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBeNull();
+    fs.writeFileSync(wsYaml, 'cwd: \\\\?\\UNC\\box\\share\\my-cli-app\n');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBeNull();
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
   });
 
   it('names a session started in the home folder "~", never by the home folder name', () => {
