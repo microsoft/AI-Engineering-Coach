@@ -4,9 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { displayFolderName, hideAccountName, redactHomePaths, shortenHomePath } from './display-path';
+import { displayFolderName, hideAccountName, redactHomePaths, shortenHomePath, workspaceDisplayLabels, workspaceFolderName, workspaceRootKey } from './display-path';
 
 describe('shortenHomePath', () => {
+  it('replaces the home folder in a Windows long path (the Copilot app logs these)', () => {
+    expect(shortenHomePath('\\\\?\\C:\\Users\\Dev\\work\\api', 'C:\\Users\\Dev')).toBe('~\\work\\api');
+    expect(shortenHomePath('\\\\?\\UNC\\box\\share\\api', 'C:\\Users\\Dev')).toBe('\\\\box\\share\\api');
+  });
+
   it('replaces a Windows home folder with ~, ignoring case and separator style', () => {
     expect(shortenHomePath('C:\\Users\\Dev\\source\\api', 'C:\\Users\\Dev')).toBe('~\\source\\api');
     expect(shortenHomePath('c:/users/dev/source/api', 'C:\\Users\\Dev')).toBe('~/source/api');
@@ -72,5 +77,92 @@ describe('hideAccountName', () => {
     expect(hideAccountName('/work/devtools/dev-api', 'dev')).toBe('/work/devtools/dev-api');
     expect(hideAccountName('/home/me/api', 'me')).toBe('/home/me/api');
     expect(hideAccountName('api', 'dev')).toBe('api');
+  });
+});
+
+describe('workspaceFolderName', () => {
+  const home = 'C:\\Users\\Dev';
+
+  it('names a workspace by its folder for either separator, a long path and a trailing separator', () => {
+    expect(workspaceFolderName('C:\\Users\\Dev\\work\\api', home)).toBe('api');
+    expect(workspaceFolderName('\\\\?\\C:\\Users\\Dev\\work\\api\\', home)).toBe('api');
+    expect(workspaceFolderName('/home/dev/work/api/', '/home/dev')).toBe('api');
+    expect(workspaceFolderName('D:\\src\\my app', home)).toBe('my app');
+  });
+
+  it('names the home folder ~, never by the account name', () => {
+    expect(workspaceFolderName('C:\\Users\\Dev', home)).toBe('~');
+    expect(workspaceFolderName('c:/users/dev/', home)).toBe('~');
+    expect(workspaceFolderName('\\\\?\\C:\\Users\\Dev', home)).toBe('~');
+    // A remote or WSL home has another prefix but the same account name.
+    expect(workspaceFolderName('/home/dev', home)).toBe('~');
+    expect(workspaceFolderName('vscode-remote://wsl+ubuntu/home/dev', home)).toBe('~');
+  });
+
+  it('keeps a folder that only starts like the home folder', () => {
+    expect(workspaceFolderName('/home/dev team', '/home/dev')).toBe('dev team');
+    expect(workspaceFolderName('/home/devops', '/home/dev')).toBe('devops');
+  });
+
+  it('works with a drive-root home and returns nothing for a bare root', () => {
+    expect(workspaceFolderName('C:\\work\\api', 'C:\\')).toBe('api');
+    expect(workspaceFolderName('/', '/home/dev')).toBe('');
+    expect(workspaceFolderName('', '/home/dev')).toBe('');
+  });
+});
+
+describe('workspaceRootKey', () => {
+  it('gives one key per folder whatever its separators, long-path form or Windows case', () => {
+    expect(workspaceRootKey('\\\\?\\C:\\Users\\Dev\\api')).toBe(workspaceRootKey('c:/users/dev/api/'));
+    expect(workspaceRootKey('/home/dev/Api')).not.toBe(workspaceRootKey('/home/dev/api'));
+  });
+});
+
+describe('workspaceDisplayLabels', () => {
+  const home = 'C:\\Users\\Dev';
+
+  it('labels by folder name and hovers with a ~ path, never the home folder or account name', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: 'C:\\Users\\Dev\\work\\api' },
+      { name: 'web', root: '\\\\?\\C:\\Users\\Dev\\web' },
+      { name: 'tools' },
+    ], home);
+    expect(shown).toEqual([
+      { label: 'api', path: '~\\work\\api' },
+      { label: 'web', path: '~\\web' },
+      { label: 'tools', path: 'tools' },
+    ]);
+  });
+
+  it('adds parent folders to tell same-named folders apart instead of merging them', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: 'C:\\Users\\Dev\\team-a\\api' },
+      { name: 'api', root: 'D:\\team-b\\api' },
+      { name: 'api' },
+      { name: 'web', root: 'C:\\Users\\Dev\\web' },
+    ], home);
+    expect(shown.map(s => s.label)).toEqual(['team-a/api', 'team-b/api', 'api', 'web']);
+    expect(shown[1].path).toBe('D:\\team-b\\api');
+  });
+
+  it('goes up until labels differ, then numbers what a path cannot tell apart', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: '/srv/one/x/api' },
+      { name: 'api', root: '/srv/two/x/api' },
+      { name: 'web' },
+      { name: 'web' },
+    ], '/home/dev');
+    expect(shown.map(s => s.label)).toEqual(['one/x/api', 'two/x/api', 'web', 'web (2)']);
+  });
+
+  it('hides the account name in remote and WSL paths, and in a parent folder shown in the label', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: '/home/dev/api' },
+      { name: 'api', root: '\\\\wsl.localhost\\Ubuntu\\home\\dev\\src\\api' },
+      { name: 'dev', root: '/home/dev' },
+    ], home);
+    expect(shown.map(s => s.path)).toEqual(['/home/…/api', '\\\\wsl.localhost\\Ubuntu\\home\\…\\src\\api', '/home/…']);
+    expect(shown.map(s => s.label)).toEqual(['…/api', 'src/api', '~']);
+    expect(JSON.stringify(shown)).not.toMatch(/dev/i);
   });
 });

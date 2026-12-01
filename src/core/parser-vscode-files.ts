@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
-import { assertTrustedPath, MAX_FILE_SIZE, prefetchCache, readFileSafe, recordFailedFile, recordSkippedLines } from './parser-shared';
+import { assertTrustedPath, MAX_FILE_SIZE, prefetchCache, readFileSafe, recordFailedFile, recordSkippedLines, workspaceNameFromRoot } from './parser-shared';
 import { fileUriToPath } from './helpers';
 import { debugCore, warnCore } from './log';
 import { imageReferencesFromVariables, loadImageReferences } from './image-data';
@@ -483,7 +483,7 @@ export function parseWorkspaceName(wsJsonPath: string): string {
   try {
     const location = workspaceLocationFromJson(wsJsonPath);
     if (!location) return 'unknown';
-    return location.split('/').pop() || 'unknown';
+    return workspaceNameFromRoot(location);
   } catch (e) {
     debugCore('parser-vscode', `Could not parse workspace name from ${wsJsonPath}`, e);
     return 'unknown';
@@ -510,10 +510,7 @@ export function parseCLIWorkspaceName(wsYamlPath: string): string {
   try {
     const raw = readFile(wsYamlPath);
     const cwdMatch = raw.match(/^cwd:\s*(.+)$/m);
-    if (cwdMatch) {
-      const cwd = cwdMatch[1].trim();
-      return cwd.replace(/\/+$/, '').split('/').pop() || 'unknown';
-    }
+    if (cwdMatch) return workspaceNameFromRoot(cwdMatch[1]);
     return 'unknown';
   } catch (e) {
     debugCore('parser-vscode', `Could not parse CLI workspace name from ${wsYamlPath}`, e);

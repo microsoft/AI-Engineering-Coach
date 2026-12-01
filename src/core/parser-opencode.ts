@@ -18,7 +18,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Session, SessionRequest } from './types';
-import { assertTrustedPath, createRequest, createSession, detectDevcontainerFromRequests } from './parser-shared';
+import { assertTrustedPath, createRequest, createSession, detectDevcontainerFromRequests, workspaceNameFromRoot } from './parser-shared';
 import { canonicalizeReasoningEffort, extractReasoningEffortFromModelId } from './helpers';
 import { warnCore } from './log';
 import { EditLocIndex } from './edit-loc-diff';
@@ -221,7 +221,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function projectNameFromDir(directory: string): string {
-  return directory.replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop() || 'unknown';
+  return workspaceNameFromRoot(directory);
 }
 
 function getOpenCodeUserText(msg: OcMessage, partsByMsg: Map<string, OcPart[]>): string {

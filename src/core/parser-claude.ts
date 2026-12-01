@@ -19,7 +19,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { CompactionEvent, Session, SessionRequest, UserWait, UserWaitText } from './types';
-import { assertTrustedPath, MAX_FILE_SIZE, createRequest, createSession, detectDevcontainerFromRequests, extractSkillNameFromPath, recordFailedFile, recordSkippedLines } from './parser-shared';
+import { assertTrustedPath, MAX_FILE_SIZE, createRequest, createSession, detectDevcontainerFromRequests, extractSkillNameFromPath, recordFailedFile, recordSkippedLines, workspaceNameFromRoot } from './parser-shared';
 import { extractReasoningEffortFromModelId } from './helpers';
 import { warnCore } from './log';
 import { EditLocIndex } from './edit-loc-diff';
@@ -793,7 +793,7 @@ function projectNameFromEncoded(encoded: string, _projectsDir: string): string {
     }
   }
 
-  return path.basename(resolved);
+  return workspaceNameFromRoot(resolved, encoded);
 }
 
 /** Claude Code encodes a session's launch directory into its project folder
@@ -811,8 +811,8 @@ function cwdMatchesProjectDir(cwd: string, dirName: string): boolean {
 function workspaceNameFromCwd(cwds: (string | undefined)[], dirName: string): string | undefined {
   for (const cwd of cwds) {
     if (!cwd || !cwdMatchesProjectDir(cwd, dirName)) continue;
-    // win32 splits on both separators, so a cwd logged on any OS works.
-    const name = path.win32.basename(cwd);
+    // workspaceNameFromRoot splits on both separators, so a cwd logged on any OS works.
+    const name = workspaceNameFromRoot(cwd, '');
     if (name) return name;
   }
   return undefined;

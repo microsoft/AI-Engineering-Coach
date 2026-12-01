@@ -14,6 +14,13 @@ import { EditLocIndex } from './edit-loc-diff';
 import { classifyWorkType, LANG_ALIASES } from './helpers';
 import { warnCore } from './log';
 import { SessionSchema } from './schemas';
+import { workspaceFolderName } from './display-path';
+
+/** The name a session's workspace is grouped and shown by, from its folder: the folder's name,
+ *  `~` for the home folder, never the path or the user name. */
+export function workspaceNameFromRoot(root: string, fallback = 'unknown'): string {
+  return workspaceFolderName(root, os.homedir()) || fallback;
+}
 
 /* ---- Path safety ---- */
 

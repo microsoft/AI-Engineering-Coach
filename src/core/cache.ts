@@ -75,8 +75,9 @@ const cacheMetaPath = (): string => path.join(getCacheDir(), 'meta.json');
  *  record and the request it answered (`answeredAt`, `requestId`); sessions from Copilot logs beside editor chats are
  *  cached with their workspace, and an older entry would date their answers by the result. 33: a record of your answer
  *  marks only the question it answered, not a later one that reused its tool call ID. 34: nor a question a record for
- *  another request was logged before. */
-const CACHE_VERSION = 34;
+ *  another request was logged before. 35: a workspace is named by its folder's name (`~` for the home folder) for every
+ *  harness, not by a Windows path from a Copilot CLI `workspace.yaml`. */
+const CACHE_VERSION = 35;
 
 /** Refuse to JSON.parse cache files beyond these sizes: a corrupted (or
  *  tampered) cache must degrade to a full re-parse, not OOM the host. */

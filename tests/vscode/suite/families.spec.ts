@@ -13,15 +13,21 @@ describe('Packaged VSIX with a synthetic Copilot App session family', () => {
   const dashboard = new Dashboard();
   const { root, timestamp } = scenarioContext();
 
-  before(async () => {
-    await dashboard.open();
-  });
+  before(() => dashboard.open());
 
   after(async () => {
     await assertFamilyFixturesUnchanged(root, timestamp);
     const runtime = await fs.readFile(fixturePaths(root).runtimeLog, 'utf8');
     assert.match(runtime, new RegExp(`\\[panel\\] parse-complete[^\\n]*sessions=${FAMILY.sessions}`));
     assert.doesNotMatch(runtime, /uncaught-exception|unhandled-rejection|loadData-error/);
+  });
+
+  it('names the Copilot workspace by its folder, never by a path under the home folder', async () => {
+    await dashboard.expectStats({ Workspaces: '1' });
+    await dashboard.click('#ws-filter-input');
+    await dashboard.waitForText('#ws-filter-list .combobox-item', 'shop', true);
+    assert.deepEqual((await dashboard.texts('#ws-filter-list .combobox-item')).filter(name => /[\\/]/.test(name)), []);
+    await dashboard.click('.dash-stat'); // a click outside closes the list
   });
 
   it('draws the family as a session tree with autonomy KPIs', async () => {

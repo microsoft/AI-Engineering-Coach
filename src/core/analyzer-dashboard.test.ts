@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
+import * as path from 'path';
 import { describe, it, expect } from 'vitest';
 import { DashboardAnalyzer } from './analyzer-dashboard';
 import { Session, SessionRequest } from './types/session-types';
@@ -219,6 +221,25 @@ describe('DashboardAnalyzer', () => {
       const result = analyzer.getWorkspaceBreakdown();
       expect(result.labels[0]).toBe('big-project');
       expect(result.values[0]).toBe(3);
+    });
+
+    it('keeps same-named folders apart and hovers with ~ paths, never the home folder', () => {
+      const now = Date.now();
+      const home = os.homedir();
+      const at = (name: string, root: string | undefined, n: number) => makeSession({
+        workspaceName: name, workspaceRootPath: root, lastMessageDate: now,
+        requests: Array.from({ length: n }, (_, i) => makeRequest({ timestamp: now - i })),
+      });
+      const result = createAnalyzer([
+        at('api', path.join(home, 'team-a', 'api'), 3),
+        at('api', path.join(home, 'team-b', 'api'), 2),
+        at('web', path.join(home, 'web'), 1),
+        at('web', undefined, 1),
+      ]).getWorkspaceBreakdown();
+      expect(result.labels).toEqual(['team-a/api', 'team-b/api', 'web']);
+      expect(result.values).toEqual([3, 2, 2]);
+      expect(result.paths).toEqual([path.join('~', 'team-a', 'api'), path.join('~', 'team-b', 'api'), path.join('~', 'web')]);
+      expect(JSON.stringify(result)).not.toContain(path.basename(home));
     });
   });
 

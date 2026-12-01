@@ -5,9 +5,11 @@
 
 /* Dashboard analytics -- daily activity, workspace breakdown, harness breakdown */
 
+import * as os from 'os';
 import { DateFilter, DailyActivity, WorkspaceBreakdown, WORK_TYPES, HarnessComparisonData, HarnessComparisonItem, StatsResult, CalendarActivityData, CalendarDay, Session, SessionRequest, ParserCoverageData, ParserPreviewData, ParserPreviewSample, FieldMeta, FieldCategory, HourlyDistribution, HeatmapData  } from './types';
 import { toDateStr, classifyWorkType } from './helpers';
 import { AnalyzerBase } from './analyzer-base';
+import { workspaceDisplayLabels, workspaceRootKey } from './display-path';
 
 /* ── Parser coverage field metadata ───────────────────────────────── */
 
@@ -217,16 +219,34 @@ export class DashboardAnalyzer extends AnalyzerBase {
   }
 
   getWorkspaceBreakdown(f?: DateFilter): WorkspaceBreakdown {
-    const reqs = this.filter(f);
-    const wsCount = new Map<string, number>();
-    for (const r of reqs) {
+    // Workspaces are named by their folder, so same-named folders share a name; split a name by
+    // the folders its sessions logged, so `team-a/api` and `team-b/api` stay apart.
+    const byName = new Map<string, Map<string, { root?: string; count: number }>>();
+    for (const r of this.filter(f)) {
       const session = this.requestSessionMap.get(r);
-      if (session) {
-        wsCount.set(session.workspaceName, (wsCount.get(session.workspaceName) || 0) + 1);
+      if (!session) continue;
+      const roots = byName.get(session.workspaceName) ?? new Map<string, { root?: string; count: number }>();
+      byName.set(session.workspaceName, roots);
+      const key = session.workspaceRootPath ? workspaceRootKey(session.workspaceRootPath) : '';
+      const entry = roots.get(key) ?? { root: session.workspaceRootPath, count: 0 };
+      roots.set(key, entry);
+      entry.count++;
+    }
+    const rows: { name: string; root?: string; count: number }[] = [];
+    for (const [name, roots] of byName) {
+      const logged = [...roots.entries()].filter(([key]) => key !== '');
+      if (logged.length <= 1) {
+        // One folder (or none logged): sessions without a folder belong to it.
+        let count = 0;
+        for (const entry of roots.values()) count += entry.count;
+        rows.push({ name, root: logged[0]?.[1].root, count });
+      } else {
+        for (const entry of roots.values()) rows.push({ name, root: entry.root, count: entry.count });
       }
     }
-    const sorted = Array.from(wsCount.entries()).sort((a, b) => b[1] - a[1]).slice(0, 20);
-    return { labels: sorted.map(([l]) => l), values: sorted.map(([, v]) => v) };
+    const top = rows.sort((a, b) => b.count - a.count).slice(0, 20);
+    const shown = workspaceDisplayLabels(top, os.homedir());
+    return { labels: shown.map(s => s.label), values: top.map(t => t.count), paths: shown.map(s => s.path) };
   }
 
   /** Hours the user typed prompts in, by work type (automated turns are left out). */

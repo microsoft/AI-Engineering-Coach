@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { afterEach, describe, it, expect } from 'vitest';
 import {
   reconstructFromJsonl,
@@ -305,6 +306,31 @@ describe('parseCLIWorkspaceName', () => {
 
   it('returns unknown for missing file', () => {
     expect(parseCLIWorkspaceName('/nonexistent/workspace.yaml')).toBe('unknown');
+  });
+
+  it('names a Windows cwd, including the long-path form the Copilot app logs, by its folder', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, 'cwd: C:\\Users\\dev\\source\\my-cli-app\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
+    fs.writeFileSync(wsYaml, 'cwd: \\\\?\\C:\\Users\\dev\\source\\my-cli-app\\\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
+  });
+
+  it('names a session started in the home folder "~", never by the home folder name', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, `cwd: ${os.homedir()}\n`);
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
+  });
+});
+
+describe('parseWorkspaceName', () => {
+  it('names a VS Code window opened on the home folder "~"', () => {
+    const dir = makeTempDir();
+    const wsJson = path.join(dir, 'workspace.json');
+    fs.writeFileSync(wsJson, JSON.stringify({ folder: pathToFileURL(os.homedir()).href }));
+    expect(parseWorkspaceName(wsJson)).toBe('~');
   });
 });
 

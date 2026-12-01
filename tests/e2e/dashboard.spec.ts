@@ -55,6 +55,44 @@ test.describe('Dashboard', () => {
     await expect(canvas).toBeAttached();
   });
 
+  test('Top workspaces legend and tooltip show folder names and ~ paths, never a home folder', async ({ page }) => {
+    // Chart.js draws legends and tooltips on the canvas, outside the DOM: record what it draws.
+    await page.addInitScript(() => {
+      const drawn: { canvas: string; text: string }[] = [];
+      (window as unknown as { __drawn: typeof drawn }).__drawn = drawn;
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+        drawn.push({ canvas: this.canvas.id, text: String(text) });
+        if (maxWidth === undefined) fill.call(this, text, x, y);
+        else fill.call(this, text, x, y, maxWidth);
+      };
+    });
+    await waitForDashboard(page);
+    const drawnOn = (id: string) => page.evaluate((canvasId) =>
+      (window as unknown as { __drawn: { canvas: string; text: string }[] }).__drawn.filter(d => d.canvas === canvasId).map(d => d.text), id);
+    const homeLike = /(^|[\s(])([A-Za-z]:)?[\\/](Users|home)[\\/]/i;
+
+    await expect.poll(() => drawnOn('wsChart')).toEqual(expect.arrayContaining(['my-api', 'frontend-app', 'infra-tools']));
+
+    // Hover the doughnut until a tooltip draws its hover path.
+    await page.locator('canvas#wsChart').scrollIntoViewIfNeeded();
+    const box = (await page.locator('canvas#wsChart').boundingBox())!;
+    let hovered = false;
+    for (let fx = 0.1; fx < 0.6 && !hovered; fx += 0.05) {
+      for (let fy = 0.15; fy < 0.9 && !hovered; fy += 0.1) {
+        await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+        hovered = (await drawnOn('wsChart')).some(t => t.startsWith('~/') || t.startsWith('/srv/'));
+      }
+    }
+    expect(hovered).toBe(true);
+    const texts = await drawnOn('wsChart');
+    expect(texts.filter(t => homeLike.test(t))).toEqual([]);
+
+    await page.locator('canvas#wsChart').click({ position: { x: box.width - 4, y: 4 } });
+    await expect.poll(() => drawnOn('wsChartFull')).toEqual(expect.arrayContaining(['my-api', 'infra-tools']));
+    expect((await drawnOn('wsChartFull')).filter(t => homeLike.test(t))).toEqual([]);
+  });
+
   test('navigation works to all pages', async ({ page }) => {
     const pages = ['timeline', 'output', 'burndown', 'patterns', 'anti-patterns'];
     for (const p of pages) {
