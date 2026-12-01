@@ -767,17 +767,27 @@ async function shardItemsFor(work: WorkspaceWorkItem[]): Promise<ShardItem[]> {
   return items;
 }
 
-/** Reports phase-2 progress for each workspace result, in arrival order. */
+/** Reports progress as parallel reads finish, independently of the serial replay. */
 function shardProgressReporter(work: WorkspaceWorkItem[], totalDirs: number, sessionsBefore: number, onProgress: ProgressCallback): (result: ShardItemResult) => void {
   const arrivalEditLocIndex: EditLocIndex = new Map();
   const running = createRunningTotals(arrivalEditLocIndex);
+  const pending = new Set(EXTERNAL_HARNESS_NAMES);
+  const totalItems = work.length + pending.size;
+  const waiting = () => `Waiting for ${[...pending].join(', ')}`;
   let sessionCount = sessionsBefore;
   let processed = 0;
+  let completed = 0;
   return (result) => {
-    if (result.index >= work.length) return;
+    sessionCount += result.sessions.length;
+    const progress = { phase: 2, pct: pct(2, ++completed / totalItems), sessions: sessionCount };
+    if (result.index >= work.length) {
+      const name = EXTERNAL_HARNESS_NAMES[result.index - work.length];
+      pending.delete(name);
+      onProgress({ ...progress, detail: `Scanned ${name}${pending.size ? `. ${waiting()}` : ''}` });
+      return;
+    }
     replayEditLocOps(arrivalEditLocIndex, result.editOps);
     for (const session of result.sessions) running.add(session);
-    sessionCount += result.sessions.length;
     processed++;
     const item = loadItem('workspace', { index: processed, total: totalDirs }, result.displaySource, {
       ms: result.ms,
@@ -785,14 +795,13 @@ function shardProgressReporter(work: WorkspaceWorkItem[], totalDirs: number, ses
       skipped: result.failed || result.warnings.failedFiles > 0,
     });
     onProgress({
-      phase: 2,
+      ...progress,
       detail: itemDetail(item, result.ms > 2000 ? ` (${(result.ms / 1000).toFixed(1)}s)` : ''),
-      pct: pct(2, processed / totalDirs),
-      sessions: sessionCount,
       ...running.snapshot(),
       workspaceDone: work[result.index].workspaceKey,
       item,
     });
+    if (processed === work.length && pending.size) onProgress({ ...progress, detail: waiting() });
   };
 }
 
@@ -803,13 +812,14 @@ async function parseColdInShards(input: ColdParseInput, ctx: ParseContext, runne
   const tWorkList = Date.now();
   const work = await buildWorkspaceWorkList(input.entries);
   const planItems = buildWorkspacePlan(work);
-  if (onProgress && planItems.length > 0) {
+  if (onProgress) {
+    const sources = [...(work.length ? [`${work.length} workspace folders`] : []), ...EXTERNAL_HARNESS_NAMES];
     onProgress({
       phase: 2,
-      detail: `Scanning ${input.totalDirs} workspace folders for sessions`,
+      detail: `Scanning ${sources.join(', ')}`,
       pct: pct(2, 0),
       sessions: ctx.sessions.length,
-      workspacePlan: planItems,
+      workspacePlan: planItems.length ? planItems : undefined,
     });
     await yieldToLoop();
   }
@@ -834,12 +844,14 @@ async function parseColdInShards(input: ColdParseInput, ctx: ParseContext, runne
     return result;
   };
   for (let i = 0; i < work.length; i++) applyShardResult(ctx, resultAt(i));
-  await collectXcode(input.xcodeDirs, ctx.workspaces, ctx.sessions, ctx.editLocIndex, onProgress, ctx.sessionSourceIndex);
+  const external = EXTERNAL_HARNESS_NAMES.map((_, i) => resultAt(work.length + i));
+  // Xcode runs before the external results are applied, but their sessions were already reported.
+  const onXcodeProgress = onProgress && ((p: LoadProgress) => onProgress({
+    ...p, sessions: ctx.sessions.length + external.reduce((sum, result) => sum + result.sessions.length, 0),
+  }));
+  await collectXcode(input.xcodeDirs, ctx.workspaces, ctx.sessions, ctx.editLocIndex, onXcodeProgress, ctx.sessionSourceIndex);
   clearExternalSources(ctx.sessionSourceIndex);
-  for (const [i, name] of EXTERNAL_HARNESS_NAMES.entries()) {
-    if (onProgress) onProgress({ phase: 3, detail: name, pct: pct(3, i / EXTERNAL_HARNESS_NAMES.length), sessions: ctx.sessions.length });
-    applyShardResult(ctx, resultAt(work.length + i));
-  }
+  for (const result of external) applyShardResult(ctx, result);
   const slowest = results.filter((r): r is ShardItemResult => !!r).sort((x, y) => y.ms - x.ms).slice(0, 5)
     .map(r => `${r.index}:${r.ms}`).join(',');
   runtimeDebug('parser', 'phase2-attribution',

@@ -70,7 +70,40 @@ describe('shard planning', () => {
   });
 
   it.each([undefined, '', ' ', 'abc', '-1', '1.5'])('uses the default for AEC_PARSE_SHARDS=%s', value => {
-    expect(shardCountFromEnv(value)).toBe(defaultShardCount());
+    expect(shardCountFromEnv(value, () => 5)).toBe(5);
+  });
+
+  describe('default shard count', () => {
+    const GIB = 1024 ** 3;
+    const count = (cores: number, totalGiB: number, availableGiB: number): number =>
+      defaultShardCount({ cores, totalMemory: totalGiB * GIB, availableMemory: availableGiB * GIB });
+
+    it('uses one shard less than the cores, with a maximum of 8', () => {
+      expect(count(4, 32, 20)).toBe(3);
+      expect(count(12, 48, 30)).toBe(8);
+      expect(count(64, 256, 200)).toBe(8);
+    });
+
+    it('uses fewer shards when little memory is available', () => {
+      expect(count(12, 48, 6)).toBe(4);
+      expect(count(12, 48, 4)).toBe(2);
+    });
+
+    it('limits the shards by the installed memory', () => {
+      expect(count(12, 3, 20)).toBe(2);
+    });
+
+    it('parses serially when the available memory is too low for one shard', () => {
+      expect(count(12, 48, 3)).toBe(0);
+      expect(count(12, 16, 0.5)).toBe(0);
+    });
+
+    it('reads the memory of the machine', () => {
+      const shards = defaultShardCount();
+      expect(Number.isInteger(shards)).toBe(true);
+      expect(shards).toBeGreaterThanOrEqual(0);
+      expect(shards).toBeLessThanOrEqual(8);
+    });
   });
 
   const item = (index: number, weight: number): ShardItem => ({ kind: 'workspace', index, weight, logsDir: '/logs', wsId: `ws-${index}`, harness: 'Local Agent' });
@@ -87,16 +120,20 @@ describe('shard planning', () => {
 });
 
 describe('runShardPool', () => {
-  type Behavior = 'reply' | 'crash';
-
   class FakeChild extends EventEmitter {
     readonly received: number[] = [];
-    constructor(readonly pid: number, private readonly behavior: Behavior) { super(); }
+    private exited = false;
+    constructor(readonly pid: number, private readonly crashOn: number) { super(); }
     send(msg: { items: ShardItem[] }): boolean {
       this.received.push(...msg.items.map(i => i.index));
       setImmediate(() => {
-        if (this.behavior === 'crash') { this.emit('exit', 1); return; }
         for (const { index } of msg.items) {
+          if (this.exited) return;
+          if (index === this.crashOn) {
+            this.exited = true;
+            this.emit('exit', 1);
+            return;
+          }
           const reply = { type: 'shard-result', result: { index, ms: 1 } as ShardItemResult };
           this.emit('message', reply);
           // A late duplicate must not give a second result.
@@ -113,18 +150,20 @@ describe('runShardPool', () => {
     kind: 'workspace', index, weight: 5 * MB, logsDir: '/logs', wsId: `ws-${index}`, harness: 'Local Agent',
   }));
 
-  it('gives the items of a shard that exits without results to another shard, one result per item', async () => {
-    const children = [new FakeChild(1, 'crash'), new FakeChild(2, 'reply')];
+  it('keeps an item that crashes one shard off the surviving shard and returns every result once', async () => {
+    const children = [new FakeChild(1, 1), new FakeChild(2, 1)];
     let forks = 0;
     const results: number[] = [];
 
-    await runShardPool(heavy(4), result => results.push(result.index), {
+    await runShardPool(heavy(7), result => results.push(result.index), {
       script: 'worker.js', shards: 2, fork: () => children[forks++] as unknown as ChildProcess,
     });
 
-    expect(children[0].received).toEqual([0, 1]);
-    expect(children[1].received.sort()).toEqual([0, 1, 2, 3]);
-    expect(results.sort()).toEqual([0, 1, 2, 3]);
+    // Item 0 replied before the crash. Item 4 was already queued behind item 1.
+    expect(children[0].received).toEqual([0, 1, 4]);
+    expect(children[1].received).toEqual([2, 3, 5, 6]);
+    expect(results.slice(-2)).toEqual([1, 4]);
+    expect(results.sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 
   it('runs the items in this process when no shard can start', async () => {

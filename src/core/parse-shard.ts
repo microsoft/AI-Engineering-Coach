@@ -175,23 +175,49 @@ export interface ShardPoolOptions {
   fork?: ForkFn;
 }
 
-const MEMORY_PER_SHARD = 1.5 * 1024 * 1024 * 1024;
+const GIB = 1024 * 1024 * 1024;
+/** Installed memory for each shard. */
+const MEMORY_PER_SHARD = 1.5 * GIB;
+/** The peak of one shard. About 0.5 to 0.7 GiB on a history of 11,000 sessions. */
+const SHARD_PEAK_MEMORY = 0.75 * GIB;
+/** The growth that the worker can still add while it applies the results (2.0 to 2.4 GiB). */
+const WORKER_RESERVE = 2.5 * GIB;
 const MAX_TASK_ITEMS = 32;
 const MAX_TASK_WEIGHT = 4 * 1024 * 1024;
 const TASKS_IN_FLIGHT = 2;
+/** The highest count that `AEC_PARSE_SHARDS` accepts. */
 const MAX_SHARDS = 16;
+/** The default maximum. More shards did not shorten the rebuild, because the worker applies the results in order. */
+const DEFAULT_MAX_SHARDS = 8;
 
-/** One less than the number of usable cores, bounded by memory. */
-export function defaultShardCount(): number {
-  const cores = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
-  const byMemory = Math.floor(os.totalmem() / MEMORY_PER_SHARD);
-  return Math.max(1, Math.min(cores - 1, byMemory, MAX_SHARDS));
+export interface ShardCountInputs {
+  cores: number;
+  totalMemory: number;
+  availableMemory: number;
+}
+
+function systemShardCountInputs(): ShardCountInputs {
+  return {
+    cores: typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
+    totalMemory: os.totalmem(),
+    // `os.freemem()` counts only unused pages on macOS, so it is a poor measure there.
+    availableMemory: typeof process.availableMemory === 'function' ? process.availableMemory() : os.freemem(),
+  };
+}
+
+/** One less than the number of usable cores, bounded by the installed and the available memory.
+ *  Returns 0 (a serial parse) when the available memory is too low for one shard. */
+export function defaultShardCount(inputs: ShardCountInputs = systemShardCountInputs()): number {
+  const byAvailableMemory = Math.floor((inputs.availableMemory - WORKER_RESERVE) / SHARD_PEAK_MEMORY);
+  if (byAvailableMemory < 1) return 0;
+  const byInstalledMemory = Math.floor(inputs.totalMemory / MEMORY_PER_SHARD);
+  return Math.max(1, Math.min(inputs.cores - 1, byInstalledMemory, byAvailableMemory, DEFAULT_MAX_SHARDS));
 }
 
 /** The shard count: `AEC_PARSE_SHARDS` when it is a whole number (0 parses serially), else the default. */
-export function shardCountFromEnv(value: string | undefined): number {
+export function shardCountFromEnv(value: string | undefined, fallback: () => number = defaultShardCount): number {
   const requested = value === undefined || value.trim() === '' ? NaN : Number(value);
-  if (!Number.isInteger(requested) || requested < 0) return defaultShardCount();
+  if (!Number.isInteger(requested) || requested < 0) return fallback();
   return Math.min(requested, MAX_SHARDS);
 }
 
@@ -221,8 +247,7 @@ export function planShardTasks(items: readonly ShardItem[]): ShardItem[][] {
 
 interface Shard {
   child: ChildProcess;
-  /** Items sent to this shard that have no result yet, in send order. */
-  pending: ShardItem[];
+  /** Number of outstanding results for each dispatched task, in send order. */
   tasks: number[];
   alive: boolean;
   /** The sum of the item parse times, and the time of the last result. */
@@ -243,7 +268,7 @@ class ShardPool {
     this.queue = this.tasks.map(task => [...task]);
   }
 
-  /** Resolves when each item has a result, or when no shard is alive. */
+  /** Resolves when the surviving shards have no more work. */
   run(fork: ForkFn, script: string, shardCount: number): Promise<void> {
     return new Promise<void>((resolve) => {
       let finished = false;
@@ -276,7 +301,7 @@ class ShardPool {
       runtimeDebug('parser', 'shard-fork-failed', e);
       return;
     }
-    const shard: Shard = { child, pending: [], tasks: [], alive: true, busyMs: 0, lastResultAt: 0 };
+    const shard: Shard = { child, tasks: [], alive: true, busyMs: 0, lastResultAt: 0 };
     this.shards.push(shard);
     child.on('message', (msg: ShardResultMessage) => this.receive(shard, msg));
     child.on('error', () => this.lose(shard));
@@ -284,10 +309,8 @@ class ShardPool {
   }
 
   private receive(shard: Shard, msg: ShardResultMessage): void {
-    if (msg?.type !== 'shard-result' || this.done.has(msg.result.index)) return;
+    if (!shard.alive || msg?.type !== 'shard-result' || this.done.has(msg.result.index)) return;
     this.done.add(msg.result.index);
-    const at = shard.pending.findIndex(item => item.index === msg.result.index);
-    if (at >= 0) shard.pending.splice(at, 1);
     if (shard.tasks.length > 0 && --shard.tasks[0] === 0) shard.tasks.shift();
     shard.busyMs += msg.result.ms;
     shard.lastResultAt = Date.now() - this.started;
@@ -299,7 +322,6 @@ class ShardPool {
   private dispatch(shard: Shard): void {
     while (shard.alive && shard.tasks.length < TASKS_IN_FLIGHT && this.queue.length > 0) {
       const task = this.queue.shift() as ShardItem[];
-      shard.pending.push(...task);
       shard.tasks.push(task.length);
       try {
         shard.child.send({ type: 'shard-task', items: task } satisfies ShardTaskMessage);
@@ -310,29 +332,23 @@ class ShardPool {
     }
   }
 
-  /** Gives the items of a lost shard to the other shards, first in the queue. */
+  /** We cannot tell which unacknowledged item caused the loss. Leave those items for
+   *  close() to collect rather than send a possible crash to another shard. */
   private lose(shard: Shard): void {
     if (!shard.alive) return;
     shard.alive = false;
-    const lost = shard.pending.filter(item => !this.done.has(item.index));
-    shard.pending = [];
-    shard.tasks = [];
-    if (lost.length > 0) {
-      runtimeDebug('parser', 'shard-lost', `pid=${shard.child.pid ?? 'none'} items=${lost.length}`);
-      this.queue.unshift(lost);
-    }
+    const outstanding = shard.tasks.reduce((sum, count) => sum + count, 0);
+    runtimeDebug('parser', 'shard-lost', `pid=${shard.child.pid ?? 'none'} items=${outstanding}`);
     try { shard.child.kill(); } catch { /* already gone */ }
-    for (const other of this.shards) this.dispatch(other);
     this.checkDone();
   }
 
   private checkDone(): void {
-    if (this.done.size === this.items.length || !this.shards.some(shard => shard.alive)) this.finish();
+    if (!this.shards.some(shard => shard.alive && (shard.tasks.length > 0 || this.queue.length > 0))) this.finish();
   }
 }
 
-/** Runs items across forked shard processes. When no shard can run, the remaining items run in
- *  this process. */
+/** Runs items across forked shards, then runs any items without results in this process. */
 export async function runShardPool(items: readonly ShardItem[], onResult: (result: ShardItemResult) => void, options: ShardPoolOptions): Promise<void> {
   if (items.length === 0) return;
   const pool = new ShardPool(items, onResult);

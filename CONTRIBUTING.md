@@ -142,10 +142,15 @@ The benchmark does not include analytics or dashboard rendering.
 The parse worker parses the workspace folders and the external harnesses of a cold parse in
 forked shard processes. Each shard journals its map writes, and the worker applies the results
 in the serial parse order, so the result is the same as a serial parse. By default, the worker
-uses one shard less than the number of CPU cores, with a maximum of 16 and at most one shard for
-each 1.5 GB of memory. Set `AEC_PARSE_SHARDS` to a different count, or set it to `0` to parse
-serially. The `[parser] shard-pool` line in `runtime.log` shows the shard count, and
-`inProcess` shows the number of items that ran in the worker because a shard was lost.
+uses one shard less than the number of CPU cores, with a maximum of 8. It also limits the shards
+by memory: at most one shard for each 1.5 GB of installed memory, and enough shards to fit in the
+memory that is available when the parse starts. Each shard needs up to about 0.75 GB, and the
+worker needs about 2.5 GB. If the available memory is too low for one shard, the worker parses
+serially. Set `AEC_PARSE_SHARDS` to a different count (up to 16), or set it to `0` to parse
+serially. If a shard stops unexpectedly, the other shards continue with their own work and
+the remaining queue. After they finish, the worker parses items that did not return results.
+The `[parser] shard-pool` line in `runtime.log` shows the shard count and the number of items
+left for the worker (`inProcess`).
 
 To compare a full rebuild of real history, use a private copy of the input directories and a
 disposable home for the worker. Use the same input paths for both builds, and delete the cache
