@@ -96,36 +96,54 @@ function copilotLogins(home: string): string[] {
   return logins;
 }
 
-let cached: { home: string; ctx: ScrubContext } | undefined;
+let cached: { home: string; stamp: string; ctx: ScrubContext } | undefined;
 
-/** GitHub handles the GitHub CLI signed in with (`hosts.yml`: `user: <handle>`). */
-function ghLogins(home: string): string[] {
+/** The GitHub CLI's `hosts.yml` files, wherever it may keep them. */
+function ghHostsFiles(home: string): string[] {
   const dirs = [
     process.env.GH_CONFIG_DIR,
     process.env.APPDATA ? path.join(process.env.APPDATA, 'GitHub CLI') : undefined,
     process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, 'gh') : undefined,
     path.join(home, '.config', 'gh'),
   ];
-  const logins: string[] = [];
-  for (const dir of dirs) {
-    if (!dir) continue;
+  return dirs.filter((dir): dir is string => !!dir).map(dir => path.join(dir, 'hosts.yml'));
+}
+
+/** When each sign-in file last changed, so signing in or out while the extension runs is picked up. */
+function signInStamp(home: string): string {
+  return [path.join(home, '.copilot', 'config.json'), ...ghHostsFiles(home)].map(file => {
     try {
-      const text = fs.readFileSync(path.join(dir, 'hosts.yml'), 'utf8');
+      const stat = fs.statSync(file);
+      return `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return '-';
+    }
+  }).join('|');
+}
+
+/** GitHub handles the GitHub CLI signed in with (`hosts.yml`: `user: <handle>`). */
+function ghLogins(home: string): string[] {
+  const logins: string[] = [];
+  for (const file of ghHostsFiles(home)) {
+    try {
+      const text = fs.readFileSync(file, 'utf8');
       for (const match of text.matchAll(/^\s+user:\s*['"]?([A-Za-z0-9-]+)['"]?\s*$/gm)) logins.push(match[1]);
     } catch { /* not signed in with gh */ }
   }
   return logins;
 }
 
-/** The current user's home, account name and GitHub handles, resolved when first needed (per home directory). */
+/** The current user's home, account name and GitHub handles, resolved again when the home directory or a sign-in file
+ *  changes, so the extension host and each parse worker agree on them. */
 export function localScrubContext(): ScrubContext {
   const home = process.env.HOME || process.env.USERPROFILE || os.homedir();
-  if (cached?.home === home) return cached.ctx;
+  const stamp = signInStamp(home);
+  if (cached?.home === home && cached.stamp === stamp) return cached.ctx;
   const names = [path.basename(home)];
   try { names.push(os.userInfo().username); } catch { /* no account name */ }
   const handles = [...copilotLogins(home), ...ghLogins(home)];
   names.push(...handles);
-  cached = { home, ctx: { home, names, handles } };
+  cached = { home, stamp, ctx: { home, names, handles } };
   return cached.ctx;
 }
 
