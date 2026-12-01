@@ -205,6 +205,11 @@ function scheduledTime(anchor: number, daysAgo: number, hour: number, projectInd
   return date.getTime();
 }
 
+/** A file URI's path as VS Code logs it (`uri.path`): decoded, so a temp folder's `~` stays `~`. */
+function uriPath(uri: string): string {
+  return decodeURIComponent(new URL(uri).pathname);
+}
+
 function addSessionFiles(
   files: Map<string, string>,
   root: string,
@@ -229,9 +234,9 @@ function addSessionFiles(
     response: [{ value: responses[index] }],
     modelId: project.modelId,
     agent: { extensionDisplayName: 'Synthetic coding agent', id: 'agent' },
-    editedFileEvents: index === 0 ? [] : (index === 1 ? [sourceUri] : [sourceUri, testUri]).map(uri => ({ uri: { path: new URL(uri).pathname } })),
-    // The correction turn attaches the source file (#file), as VS Code logs it: a URI path under the home folder.
-    ...(index === 2 ? { variableData: { variables: [{ kind: 'file', name: project.sourceFile, value: { path: new URL(sourceUri).pathname } }] } } : {}),
+    editedFileEvents: index === 0 ? [] : (index === 1 ? [sourceUri] : [sourceUri, testUri]).map(uri => ({ uri: { path: uriPath(uri) } })),
+    // The correction turn attaches the source file (#file).
+    ...(index === 2 ? { variableData: { variables: [{ kind: 'file', name: project.sourceFile, value: { path: uriPath(sourceUri) } }] } } : {}),
     result: {
       timings: { firstProgress: 250, totalElapsed: 2_000 + index * 500 },
       metadata: { toolCallRounds: [{ toolCalls: (index === 0 ? ['read_file'] : index === 1
