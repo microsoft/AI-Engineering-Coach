@@ -190,15 +190,16 @@ function locateFile(entry: FileLabelInput): LocatedFile {
   return { key: caseKey(path), relative: relativeTo(path, root), path, root, workspace };
 }
 
-/** Another account's home in a WSL mount of a Windows drive (`/mnt/c/Users/alice`) or on a share named `home` or
- *  `Users` (`//server/Users/alice`), which `hideOtherHomeAccount` doesn't cover. */
+/** Another account's home in a WSL mount of a Windows drive (`/mnt/c/Users/alice`, also behind a WSL share or a remote
+ *  URI) or on a share named `home` or `Users` (`//server/Users/alice`), which `hideOtherHomeAccount` doesn't cover. */
 function hideMountedHomeAccount(p: string): string {
-  return p.replace(/^((?:\/mnt\/[a-z]|\/\/[^/]+)\/(?:home|Users)\/)[^/]+(?=\/|$)/i, '$1…');
+  return p.replace(/^((?:(?:[a-z][\w+.-]*:\/\/[^/]*|\/\/[^/]+\/[^/]+)?\/mnt\/[a-z]|\/\/[^/]+)\/(?:home|Users)\/)[^/]+(?=\/|$)/i, '$1…');
 }
 
-/** `p` with the account name and other accounts' home folder names as `…`; each replaces one whole segment. */
+/** `p` with other accounts' home folder names and the account name as `…`; each replaces one whole segment. Home
+ *  folders first: an account named `home` would otherwise hide the `/home/` they are found by. */
 function hideAccounts(p: string, home: string): string {
-  return hideMountedHomeAccount(hideOtherHomeAccount(hideAccountName(p, accountName(home))));
+  return hideAccountName(hideMountedHomeAccount(hideOtherHomeAccount(p)), accountName(home));
 }
 
 function fileLabel(file: LocatedFile, home: string): string {

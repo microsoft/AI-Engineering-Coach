@@ -96,6 +96,17 @@ describe('fileDisplayPath across folders and machines', () => {
     expect(fileDisplayPath('/home/dev/a.ts', '/', POSIX_HOME)).toBe('~/a.ts');
   });
 
+  it('hides other accounts in a mounted Windows home reached through WSL or a remote URI', () => {
+    expect(fileDisplayPath('file://wsl.localhost/Ubuntu/mnt/c/Users/alice/notes.md', undefined, WIN_HOME)).toBe('//wsl.localhost/Ubuntu/mnt/c/Users/…/notes.md');
+    expect(fileDisplayPath('vscode-remote://wsl+Ubuntu/mnt/c/Users/alice/notes.md', undefined, WIN_HOME)).toBe('vscode-remote://wsl+Ubuntu/mnt/c/Users/…/notes.md');
+  });
+
+  it('hides other accounts when the local account is named home', () => {
+    // The account name hides the home folder too.
+    expect(fileDisplayPath('/home/alice/project/a.ts', undefined, '/home/home')).toBe('/…/…/project/a.ts');
+    expect(fileDisplayPath('/home/alice/project/a.ts', '/home', '/home/home')).toBe('…/project/a.ts');
+  });
+
   it('keeps the host of a file URI, so it matches its UNC workspace folder', () => {
     const root = '\\\\wsl.localhost\\Ubuntu\\home\\alice\\repo';
     expect(fileDisplayPath('file://wsl.localhost/Ubuntu/home/alice/repo/src/a.ts', root, WIN_HOME)).toBe('src/a.ts');
