@@ -266,10 +266,12 @@ export function rankFiles(requests: Iterable<readonly FileLabelInput[]>, limit: 
     if (!shared || file.relative === undefined || !folder) return label;
     return `${displayFolderName(fileLabel(locateFile({ file: folder }), home))}/${label}`;
   });
-  const shown = new Map<string, number>();
+  // Number a label until no other shown label has it, so even a file named like `x (2)` can't clash.
+  const taken = new Set<string>();
   return labels.map((label, i) => {
-    const n = (shown.get(label) ?? 0) + 1;
-    shown.set(label, n);
-    return { label: n > 1 ? `${label} (${n})` : label, count: top[i].count };
+    let shown = label;
+    for (let n = 2; taken.has(shown); n++) shown = `${label} (${n})`;
+    taken.add(shown);
+    return { label: shown, count: top[i].count };
   });
 }

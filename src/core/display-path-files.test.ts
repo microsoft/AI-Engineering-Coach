@@ -224,6 +224,13 @@ describe('rankFiles counting', () => {
     ], [{ file: 'file:///C:/repo/src/a.ts', root: 'C:\\repo', workspace: 'repo' }]], 5, WIN_HOME)).toEqual([{ label: 'src/a.ts', count: 2 }]);
   });
 
+  it('numbers clashing labels past a file that is already named like a number', () => {
+    const named = { file: 'api/src/a.ts (2)' };
+    expect(rankFiles(perRequest([
+      named, named, { file: '/a/api/src/a.ts', root: '/a/api', workspace: 'api' }, { file: '/b/api/src/a.ts', root: '/b/api', workspace: 'api' },
+    ]), 5, POSIX_HOME).map(f => f.label)).toEqual(['api/src/a.ts (2)', 'api/src/a.ts', 'api/src/a.ts (3)']);
+  });
+
   it('numbers files whose labels are still equal once names are hidden', () => {
     expect(rankFiles(perRequest([
       { file: '/home/alice/x.ts' }, { file: '/home/bob/x.ts' },
