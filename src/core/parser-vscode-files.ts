@@ -8,8 +8,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
-import { assertTrustedPath, MAX_FILE_SIZE, prefetchCache, readFileSafe, recordFailedFile, recordSkippedLines } from './parser-shared';
+import { assertTrustedPath, MAX_FILE_SIZE, prefetchCache, readFileSafe, recordFailedFile, recordSkippedLines, workspaceNameFromRoot } from './parser-shared';
 import { fileUriToPath } from './helpers';
+import { yamlScalar } from './session-workspace-meta';
 import { debugCore, warnCore } from './log';
 import { imageReferencesFromVariables, loadImageReferences } from './image-data';
 import type { SelectedModelLimits } from './vscode-model-limits';
@@ -483,7 +484,7 @@ export function parseWorkspaceName(wsJsonPath: string): string {
   try {
     const location = workspaceLocationFromJson(wsJsonPath);
     if (!location) return 'unknown';
-    return location.split('/').pop() || 'unknown';
+    return workspaceNameFromRoot(location);
   } catch (e) {
     debugCore('parser-vscode', `Could not parse workspace name from ${wsJsonPath}`, e);
     return 'unknown';
@@ -508,13 +509,8 @@ export function parseWorkspaceFolderPath(wsJsonPath: string): string | null {
 
 export function parseCLIWorkspaceName(wsYamlPath: string): string {
   try {
-    const raw = readFile(wsYamlPath);
-    const cwdMatch = raw.match(/^cwd:\s*(.+)$/m);
-    if (cwdMatch) {
-      const cwd = cwdMatch[1].trim();
-      return cwd.replace(/\/+$/, '').split('/').pop() || 'unknown';
-    }
-    return 'unknown';
+    const cwd = yamlScalar(readFile(wsYamlPath), 'cwd');
+    return cwd ? workspaceNameFromRoot(cwd) : 'unknown';
   } catch (e) {
     debugCore('parser-vscode', `Could not parse CLI workspace name from ${wsYamlPath}`, e);
     return 'unknown';
@@ -527,10 +523,10 @@ export function parseCLIWorkspaceName(wsYamlPath: string): string {
  *  per-workspace fs probes. */
 export function parseCLIWorkspaceFolderPath(wsYamlPath: string): string | null {
   try {
-    const raw = readFile(wsYamlPath);
-    const cwdMatch = raw.match(/^cwd:\s*(.+)$/m);
-    if (!cwdMatch) return null;
-    const cwd = cwdMatch[1].trim();
+    const cwd = yamlScalar(readFile(wsYamlPath), 'cwd').trim();
+    // A Windows long path to a drive (`\\?\C:\…`, the Copilot app logs these) is a local folder. Network and WSL
+    // shares (`\\server\share`, `\\?\UNC\…`) are not probed: a share that doesn't answer would stall parsing.
+    if (/^[\\/]{2}\?[\\/][A-Za-z]:/.test(cwd)) return cwd.replace(/[\\/]+$/, '');
     if (!cwd.startsWith('/') && !/^[A-Za-z]:/.test(cwd)) return null;
     return cwd.replace(/\/+$/, '');
   } catch (e) {

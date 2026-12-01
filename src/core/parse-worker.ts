@@ -188,7 +188,7 @@ if (!isParseShard) onMessage(async (msg) => {
       }
     };
 
-    const { result, dirMetas } = await parseAllLogsAsyncDetailed(logsDirs, (progress) => {
+    const { result, dirMetas, handles } = await parseAllLogsAsyncDetailed(logsDirs, (progress) => {
       // Progress is shown on screen: never send the home folder (it usually holds the user
       // name). Parser items already carry display paths; this also covers free-text details.
       if (progress.detail) progress.detail = hideAccountName(redactHomePaths(progress.detail, home), path.basename(home));
@@ -265,6 +265,7 @@ if (!isParseShard) onMessage(async (msg) => {
         orphanEditLoc: done.orphanEditLoc,
         orphanSources: done.orphanSources,
         dirMetas,
+        handles,
         parseWarnings: getParseWarnings(),
         parseWarningCounts: getParseWarningCounts(),
       },

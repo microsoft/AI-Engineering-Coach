@@ -125,8 +125,11 @@ export interface SessionList {
 }
 
 export interface WorkspaceBreakdown {
+  /** Folder names; same-named folders get parent folders added (`team-a/api`). */
   labels: string[];
   values: number[];
+  /** Hover text per label: the folder with the home folder as `~`, or the label. */
+  paths: string[];
 }
 
 export interface BurndownConfig {

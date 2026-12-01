@@ -57,6 +57,19 @@ describe('panel-rpc', () => {
     expect(call('getSessionTimeline', { sessionId: 'missing' })).toBeNull();
   });
 
+  it('serves Top workspaces with editor chats split by the folder their source index recorded', () => {
+    const at = new Date(2026, 9, 1, 12).getTime();
+    const chat = (id: string) => createSession({ sessionId: id, workspaceId: id, workspaceName: 'api', harness: 'Local Agent',
+      requests: [createRequest({ timestamp: at, messageText: 'go', responseText: 'ok' })] });
+    const [a, b] = [chat('a'), chat('b')];
+    const source = (id: string, root: string) => [id, { kind: 'vscode-session-file' as const, filePath: `/logs/${id}/chat.json`,
+      workspaceRootPath: root, workspaceId: id, workspaceName: 'api', harness: 'Local Agent' }] as const;
+    const parsed: ParseResult = { sessions: [a, b], workspaces: new Map(), editLocIndex: new Map(),
+      sessionSourceIndex: new Map([source('a', '/srv/team-a/api'), source('b', '/srv/team-b/api')]) };
+    expect(getRpcHandler('getWorkspaceBreakdown')!(new Analyzer([a, b], new Map()), parsed, {}))
+      .toEqual({ labels: ['team-a/api', 'team-b/api'], values: [1, 1], paths: ['/srv/team-a/api', '/srv/team-b/api'] });
+  });
+
   it('serves Token Types for the requested range, with Copilot App row data and its sub-agents', () => {
     const promptCache = { rows: [{ stream: 'main' as const, model: 'claude-opus-5.5', calls: 4, reasoningEffort: 'high', input: 400_000, cacheRead: 380_000, cacheWrite: 20_000, outputTokens: 8_000, reasoningTokens: 4_800, truncatedCalls: 1, filteredCalls: 0, ttftMs: [3_000, 3_400], durationMs: [8_000, 9_000] }] };
     const subagentRuns = [{ agentType: 'research' as const, model: 'claude-sonnet-5', mode: 'background' as const, totalTokens: 100_000, toolCalls: 12, durationMs: 60_000, cancelled: false }];

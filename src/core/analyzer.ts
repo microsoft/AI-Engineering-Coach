@@ -163,8 +163,9 @@ export class Analyzer {
   getDailyActivity(f?: DateFilter): DailyActivity {
     return this.getCached('getDailyActivity', f, () => this.dashboard.getDailyActivity(f));
   }
-  getWorkspaceBreakdown(f?: DateFilter): WorkspaceBreakdown {
-    return this.getCached('getWorkspaceBreakdown', f, () => this.dashboard.getWorkspaceBreakdown(f));
+  getWorkspaceBreakdown(f?: DateFilter, rootOf?: (s: Session) => string | undefined): WorkspaceBreakdown {
+    // With and without a root lookup the slices differ, so each has its own cache entry.
+    return this.getCached(rootOf ? 'getWorkspaceBreakdown:roots' : 'getWorkspaceBreakdown', f, () => this.dashboard.getWorkspaceBreakdown(f, rootOf));
   }
   getHourlyDistribution(f?: DateFilter): HourlyDistribution { return this.dashboard.getHourlyDistribution(f); }
   getHeatmap(f?: DateFilter): HeatmapData { return this.dashboard.getHeatmap(f); }

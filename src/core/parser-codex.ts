@@ -24,7 +24,7 @@ import * as path from 'path';
 import { CompactionEvent, ModelUsage, Session, SessionRequest } from './types';
 import { codexCompaction, requestCompactionFields } from './agent-compaction';
 import { addTurnCompaction } from './cli-compaction';
-import { assertTrustedPath, createRequest, createSession, detectDevcontainerFromRequests, extractSkillNameFromPath, extractSkillPathsFromText } from './parser-shared';
+import { assertTrustedPath, createRequest, createSession, detectDevcontainerFromRequests, extractSkillNameFromPath, extractSkillPathsFromText, workspaceNameFromRoot } from './parser-shared';
 import { canonicalizeReasoningEffort, extractReasoningEffortFromModelId, isHarnessInjectedContext } from './helpers';
 import { EditLocIndex } from './edit-loc-diff';
 import { markNonHuman } from './human-turns';
@@ -213,7 +213,7 @@ function parseJsonRecord(raw: string): Record<string, unknown> | null {
 }
 
 function projectNameFromCwd(cwd: string): string {
-  return cwd.replaceAll('\\', '/').replace(/\/+$/, '').split('/').pop() || 'unknown';
+  return workspaceNameFromRoot(cwd);
 }
 
 /** Turn IDs and fork usage, before any line is read. */

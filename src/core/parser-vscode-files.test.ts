@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { afterEach, describe, it, expect } from 'vitest';
 import {
   reconstructFromJsonl,
@@ -305,6 +306,65 @@ describe('parseCLIWorkspaceName', () => {
 
   it('returns unknown for missing file', () => {
     expect(parseCLIWorkspaceName('/nonexistent/workspace.yaml')).toBe('unknown');
+  });
+});
+
+describe('parseCLIWorkspaceName on Windows, home and Copilot app folders', () => {
+  it('names a Windows cwd, including the long-path form the Copilot app logs, by its folder', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, 'cwd: C:\\Users\\dev\\source\\my-cli-app\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
+    fs.writeFileSync(wsYaml, 'cwd: \\\\?\\C:\\Users\\dev\\source\\my-cli-app\\\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe('\\\\?\\C:\\Users\\dev\\source\\my-cli-app');
+    fs.writeFileSync(wsYaml, 'cwd: \\\\box\\share\\my-cli-app\n');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBeNull();
+    fs.writeFileSync(wsYaml, 'cwd: \\\\?\\UNC\\box\\share\\my-cli-app\n');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBeNull();
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my-cli-app');
+  });
+
+  it('names a session started in the home folder "~", never by the home folder name', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, `cwd: ${os.homedir()}\n`);
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
+  });
+
+  it('removes the GitHub handle the user signed in with from a Copilot app worktree folder', () => {
+    const saved = process.env.HOME;
+    const home = makeTempDir();
+    fs.mkdirSync(path.join(home, '.copilot'));
+    fs.writeFileSync(path.join(home, '.copilot', 'config.json'), JSON.stringify({ lastLoggedInUser: { login: 'octo-dev' } }));
+    const wsYaml = path.join(makeTempDir(), 'workspace.yaml');
+    fs.writeFileSync(wsYaml, 'cwd: /repos/checkouts/shop/octo-dev-brave-otter\n');
+    process.env.HOME = home;
+    try {
+      expect(parseCLIWorkspaceName(wsYaml)).toBe('brave-otter');
+    } finally {
+      process.env.HOME = saved;
+    }
+  });
+
+  it('reads a quoted cwd as YAML, for the name and the folder path alike', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, `cwd: '${os.homedir()}'\n`);
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe(os.homedir());
+    fs.writeFileSync(wsYaml, 'cwd: "/work/my: app"\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my: app');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe('/work/my: app');
+  });
+});
+
+describe('parseWorkspaceName', () => {
+  it('names a VS Code window opened on the home folder "~"', () => {
+    const dir = makeTempDir();
+    const wsJson = path.join(dir, 'workspace.json');
+    fs.writeFileSync(wsJson, JSON.stringify({ folder: pathToFileURL(os.homedir()).href }));
+    expect(parseWorkspaceName(wsJson)).toBe('~');
   });
 });
 

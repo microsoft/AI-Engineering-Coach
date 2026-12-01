@@ -6,9 +6,12 @@
 /* Webview panel manager -- creates and manages the dashboard webview shell */
 
 import { fork } from 'child_process';
+import * as os from 'os';
 import * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
 import { saveSidebarStats } from '../core/cache';
+import { currentWorkspaceName } from '../core/display-path';
+import { signedInHandles, signedInHandlesKey } from '../core/parser-shared';
 import { clearCache, findLogsDirs, parseAllLogsViaWorker, ParseResult, type LoadProgress } from '../core/parser';
 import { hasExternalHarnessSources } from '../core/parser-harnesses';
 import { runtimeDebug } from '../core/runtime-debug';
@@ -27,6 +30,15 @@ export { DashboardSidebarProvider } from './panel-sidebar';
 
 /** Upper bound for the Copilot availability probe; the webview's first page render waits for it. */
 const CAPABILITY_PROBE_TIMEOUT_MS = 3_000;
+
+/** The open window's workspace name as its sessions are named, for the Current filter: from its folder when it has
+ *  one (not a multi-root `.code-workspace`), else from the window name. */
+function openWorkspaceName(): string {
+  const folders = vscode.workspace.workspaceFolders;
+  const folder = !vscode.workspace.workspaceFile && folders?.length === 1 ? folders[0].uri : undefined;
+  const root = folder ? (folder.scheme === 'file' ? folder.fsPath : folder.path) : undefined;
+  return currentWorkspaceName(vscode.workspace.name ?? '', os.homedir(), signedInHandles(), root);
+}
 
 export class DashboardPanel {
   private static instance: DashboardPanel | undefined;
@@ -177,6 +189,8 @@ export class DashboardPanel {
   private async loadData(forceReload = false): Promise<void> {
     this.loading = true;
     const t0 = Date.now();
+    // The handles names are parsed without from now on; a sign-in during the load must not mark them current.
+    const handles = signedInHandlesKey();
     runtimeDebug('panel', 'loadData-start');
     const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
@@ -213,7 +227,7 @@ export class DashboardPanel {
     const publishReady = () => {
       this.updateSidebarStats();
       this.dataReady = true;
-      safePost({ type: 'dataReady', currentWorkspace: vscode.workspace.name || '', ...this.skippedCounts() });
+      safePost({ type: 'dataReady', currentWorkspace: openWorkspaceName(), ...this.skippedCounts() });
       const pendingMessages = this.pendingMessages;
       this.pendingMessages = [];
       for (const message of pendingMessages) this.handleMessage(message);
@@ -223,6 +237,9 @@ export class DashboardPanel {
       if (forceReload) {
         clearCache();
         clearCatalogCache();
+        panelCache.clear();
+      } else if (!panelCache.current) {
+        // Signed in or out since: kept workspace names may hold a handle, so parse again (the disk cache is re-checked).
         panelCache.clear();
       }
       if (panelCache.analyzerInstance && panelCache.result) {
@@ -286,7 +303,7 @@ export class DashboardPanel {
         });
       }, fork);
       const { sessions: _sessions, ...parseTotals } = pickProgressTotals(this.lastProgress);
-      panelCache.store(this.parseResult, this.analyzer, analyticsReady, parseTotals);
+      panelCache.store(this.parseResult, this.analyzer, analyticsReady, { totals: parseTotals, handles });
       await analyticsReady;
       const warmUpMs = Date.now() - tWarmUp;
       runtimeDebug('panel', 'warmUp-done', `elapsedMs=${Date.now() - t0}`);
@@ -326,7 +343,7 @@ export class DashboardPanel {
       this.pageLoaded = true;
       if (this.pendingPage !== undefined) return this.replacePage();
       if (this.dataReady) {
-        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: vscode.workspace.name || '', ...this.skippedCounts() });
+        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: openWorkspaceName(), ...this.skippedCounts() });
       } else if (this.lastProgress) {
         this.panel.webview.postMessage({ type: 'progress', ...this.lastProgress });
       }

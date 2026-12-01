@@ -261,7 +261,7 @@ describe('parseAllLogsAsyncDetailed', () => {
 
     const parsed = await parseAllLogsAsyncDetailed(['/logs']);
 
-    expect(parsed).toEqual({ result: cachedResult, dirMetas: currentMetas });
+    expect(parsed).toEqual({ result: cachedResult, dirMetas: currentMetas, handles: '' });
   });
 
   it('skips disk cache and full parsing on memory-cache hit', async () => {
@@ -457,8 +457,8 @@ describe('parseAllLogsAsyncDetailed', () => {
     const parsed = await parseAllLogsAsyncDetailed(['/logs/vscode']);
 
     expect(stripSessionsForMemory).toHaveBeenCalledWith(parsed.result.sessions);
-    expect(setMemoryCache).toHaveBeenCalledWith(parsed.result, currentMetas);
-    expect(saveCacheData).toHaveBeenCalledWith(parsed.result, currentMetas);
+    expect(setMemoryCache).toHaveBeenCalledWith(parsed.result, currentMetas, '');
+    expect(saveCacheData).toHaveBeenCalledWith(parsed.result, currentMetas, '');
   });
 
   it('reports loaded-from-memory progress on memory-cache hit', async () => {

@@ -124,7 +124,8 @@ export const FAMILY = {
   lone: '0f000000-0000-4000-8000-000000000006',
   sessions: 6,
   requests: 9,
-  /** The GitHub handle the synthetic Copilot sign-in uses; branches start with it and the Timeline removes it. */
+  /** The GitHub handle the synthetic Copilot sign-in uses; branches and the workspace folder (as the Copilot app names a\r
+   *  worktree) start with it, and the extension removes it. */
   handle: 'octo-dev',
 };
 
@@ -164,7 +165,7 @@ export function familyFixtureFiles(root: string, timestamp: number): Map<string,
   const files = new Map<string, string>();
   const session = (id: string, name: string, branch: string, events: object[]) => {
     files.set(path.join(cliLogs, id, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
-    files.set(path.join(cliLogs, id, 'workspace.yaml'), [`id: ${id}`, `cwd: ${path.join(home, 'workspaces', 'shop')}`,
+    files.set(path.join(cliLogs, id, 'workspace.yaml'), [`id: ${id}`, `cwd: ${path.join(home, 'workspaces', `${FAMILY.handle}-shop`)}`,
       ...(name ? [`name: ${name}`, 'user_named: true'] : []), `branch: ${branch}`, `repository: ${FAMILY.handle}/shop`, 'fork_count: 0'].join('\n') + '\n');
   };
   session(FAMILY.coordinator, 'Checkout revamp', `${FAMILY.handle}/checkout-revamp`, [

@@ -3,6 +3,9 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
@@ -141,6 +144,48 @@ describe('dashboard startup', () => {
     });
     expect(mocks.parse).not.toHaveBeenCalled();
     expect(mocks.warmUp).not.toHaveBeenCalled();
+  });
+
+  it('names a window opened on the home folder "~", as its sessions are named, so the Current filter finds them', async () => {
+    const workspace = (await import('vscode')).workspace as { name?: string };
+    workspace.name = path.basename(os.homedir());
+    try {
+      panelCache.store(result, new Analyzer([]));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady', currentWorkspace: '~' })));
+    } finally {
+      workspace.name = 'test-workspace';
+    }
+  });
+
+  it('names a window opened on another account\'s home from its folder, as its sessions are named', async () => {
+    const workspace = (await import('vscode')).workspace as { name?: string; workspaceFolders?: unknown };
+    workspace.name = 'alex';
+    workspace.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/mnt/c/Users/alex', path: '/mnt/c/Users/alex' } }];
+    try {
+      panelCache.store(result, new Analyzer([]));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady', currentWorkspace: '~' })));
+    } finally {
+      workspace.name = 'test-workspace';
+      workspace.workspaceFolders = undefined;
+    }
+  });
+
+  it('parses again when the dashboard reopens after signing in, so kept workspace names lose the handle', async () => {
+    const saved = process.env.HOME;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aec-panel-sign-in-'));
+    process.env.HOME = home;
+    try {
+      panelCache.store(result, new Analyzer([]));
+      fs.mkdirSync(path.join(home, '.copilot'));
+      fs.writeFileSync(path.join(home, '.copilot', 'config.json'), JSON.stringify({ lastLoggedInUser: { login: 'octo-dev' } }));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.parse).toHaveBeenCalled());
+    } finally {
+      process.env.HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it('starts a fresh sync after closing a cached dashboard', async () => {
@@ -312,7 +357,7 @@ describe('progress totals on reopen', () => {
     let finish = () => {};
     // Totals the parse reported are stored with the cache; reopening reuses them instead of
     // counting every session again on the extension host.
-    panelCache.store(withTotals, new Analyzer([]), new Promise<void>(resolve => { finish = resolve; }), { requests: 2, toolCalls: 0, linesOfCode: 0, filesEdited: 0 });
+    panelCache.store(withTotals, new Analyzer([]), new Promise<void>(resolve => { finish = resolve; }), { totals: { requests: 2, toolCalls: 0, linesOfCode: 0, filesEdited: 0 } });
     DashboardPanel.createOrShow(context.extensionUri, context);
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4 })));
     expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4, sessions: 1, requests: 2, toolCalls: 0 }));
@@ -325,7 +370,7 @@ describe('progress totals on reopen', () => {
 
   it('reuses the stored totals on reopen rather than recounting sessions', async () => {
     // The stored totals differ from what a recount of these (empty) sessions would give.
-    panelCache.store(result, new Analyzer([]), Promise.resolve(), { requests: 4210, toolCalls: 12004 });
+    panelCache.store(result, new Analyzer([]), Promise.resolve(), { totals: { requests: 4210, toolCalls: 12004 } });
     DashboardPanel.createOrShow(context.extensionUri, context);
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'progress', phase: 4, requests: 4210, toolCalls: 12004 })));
     await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady' })));

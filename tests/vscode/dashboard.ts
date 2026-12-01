@@ -287,6 +287,11 @@ export class Dashboard {
     await (await this.webview.findWebElement(By.css(selector))).click();
   }
 
+  /** The text of every element matching `selector`. */
+  async texts(selector: string): Promise<string[]> {
+    return Promise.all((await this.webview.findWebElements(By.css(selector))).map(element => element.getText()));
+  }
+
   async expectStats(expected: Record<string, string>): Promise<void> {
     for (const [label, value] of Object.entries(expected)) {
       await VSBrowser.instance.driver.wait(async () => {

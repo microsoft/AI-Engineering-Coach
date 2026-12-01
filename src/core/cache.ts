@@ -19,7 +19,7 @@ import { EditLoc, EditLocIndex } from './edit-loc-diff';
 import { warnCore } from './log';
 import { loadSessionDetails, loadSessionTimelineText } from './session-image-loader';
 import type { ScrubContext } from './session-labels';
-import { stripSingleSession } from './parser-shared';
+import { signedInHandlesKey, stripSingleSession } from './parser-shared';
 import { getCacheDir } from './cache-paths';
 import { isCacheWriteWorkerResult, removeStaleTempFiles, writeCacheFiles, type CacheWritePayload } from './cache-write';
 import { runtimeDebug } from './runtime-debug';
@@ -75,8 +75,10 @@ const cacheMetaPath = (): string => path.join(getCacheDir(), 'meta.json');
  *  record and the request it answered (`answeredAt`, `requestId`); sessions from Copilot logs beside editor chats are
  *  cached with their workspace, and an older entry would date their answers by the result. 33: a record of your answer
  *  marks only the question it answered, not a later one that reused its tool call ID. 34: nor a question a record for
- *  another request was logged before. */
-const CACHE_VERSION = 34;
+ *  another request was logged before. 35: a workspace is named by its folder's name (`~` for the home folder) for every
+ *  harness, not by a Windows path from a Copilot CLI `workspace.yaml`. 36: without a signed-in GitHub handle (a
+ *  Copilot app worktree folder `<handle>-<words>` is named `<words>`). */
+const CACHE_VERSION = 36;
 
 /** Refuse to JSON.parse cache files beyond these sizes: a corrupted (or
  *  tampered) cache must degrade to a full re-parse, not OOM the host. */
@@ -86,6 +88,8 @@ const MAX_CACHE_META_BYTES = 64 * 1024 * 1024; // 64 MiB
 interface CacheMetaPayload {
   version: number;
   dirMetas: DirMetas;
+  /** The signed-in GitHub handles workspace names were written without (see `signedInHandlesKey`). */
+  handles: string;
 }
 
 interface SerializedCachePayload {
@@ -104,6 +108,7 @@ function readCacheMetaPayload(value: unknown): CacheMetaPayload | null {
   return {
     version: value.version,
     dirMetas: isRecord(value.dirMetas) ? value.dirMetas as DirMetas : {},
+    handles: typeof value.handles === 'string' ? value.handles : '',
   };
 }
 
@@ -124,14 +129,16 @@ function readSerializedCachePayload(value: unknown): SerializedCachePayload | nu
 
 /* ---- In-memory cache ---- */
 
-let memoryCache: CacheData | null = null;
+let memoryCache: (CacheData & { handles: string }) | null = null;
 
+/** The parse kept in memory, unless it was written under other signed-in GitHub handles (see `signedInHandlesKey`). */
 export function getMemoryCache(): CacheData | null {
-  return memoryCache;
+  return memoryCache && memoryCache.handles === signedInHandlesKey() ? memoryCache : null;
 }
 
-export function setMemoryCache(result: ParseResult, dirMetas: DirMetas): void {
-  memoryCache = { result, dirMetas };
+/** `handles`: the signed-in handles key when the parse started (see `signedInHandlesKey`). */
+export function setMemoryCache(result: ParseResult, dirMetas: DirMetas, handles = signedInHandlesKey()): void {
+  memoryCache = { result, dirMetas, handles };
 }
 
 /* ---- Compute per-workspace-dir fingerprints ---- */
@@ -266,6 +273,7 @@ export async function loadCacheData(): Promise<CacheData | null> {
     }
     const meta = readCacheMetaPayload(JSON.parse(fs.readFileSync(cacheMeta, 'utf-8')) as unknown);
     if (!meta || meta.version !== CACHE_VERSION) return null; // old format – full re-parse
+    if (meta.handles !== signedInHandlesKey()) return null; // names written under other GitHub handles
 
     const cacheSize = (await fs.promises.stat(cacheFile)).size;
     if (cacheSize > MAX_CACHE_FILE_BYTES) {
@@ -349,7 +357,8 @@ function startCacheWrite(payload: CacheWritePayload): Promise<CacheWriteOutcome>
  * The write outlives this call: a worker whose parent terminates it must first await
  * flushCacheWrites(), or the write dies with it.
  */
-export function saveCacheData(result: ParseResult, dirMetas: DirMetas): Promise<boolean> {
+/** `handles`: the signed-in handles key when the parse started, so a sign-in during the parse doesn't label names *  parsed before it as current. */
+export function saveCacheData(result: ParseResult, dirMetas: DirMetas, handles = signedInHandlesKey()): Promise<boolean> {
   const started = Date.now();
   let write: Promise<CacheWriteOutcome>;
   try {
@@ -368,7 +377,7 @@ export function saveCacheData(result: ParseResult, dirMetas: DirMetas): Promise<
       ),
       sessionSourceIndex: Array.from(result.sessionSourceIndex.entries()),
     };
-    const meta = { version: CACHE_VERSION, dirMetas, savedAt: Date.now() };
+    const meta = { version: CACHE_VERSION, dirMetas, handles, savedAt: Date.now() };
     write = startCacheWrite({
       cacheFile: path.join(dir, 'parsed.json'),
       metaFile: path.join(dir, 'meta.json'),

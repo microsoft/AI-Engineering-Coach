@@ -5,7 +5,7 @@
 
 /* Dashboard page renderer */
 
-import { DateFilter, DailyActivity, PRACTICE_GROUPS, AntiPatternData, WorkflowOptimizationData, SkillTriageResult, CatalogDiscoverResult, CatalogTriageResult, GroupScore, CodeProductionData } from '../core/types';
+import { DateFilter, DailyActivity, PRACTICE_GROUPS, AntiPatternData, WorkflowOptimizationData, SkillTriageResult, CatalogDiscoverResult, CatalogTriageResult, GroupScore, CodeProductionData, WorkspaceBreakdown } from '../core/types';
 import { FF_TOKEN_REPORTING_ENABLED } from '../core/constants';
 import { rpc, rpcAllSettled, createChart, formatNum, COLORS, PALETTE, harnessColor, destroyChartById, scoreColor, scoreLabel } from './shared';
 import { html, render, CanvasEl, ScoreRing, PctBadge, IncompleteScoreTip } from './render';
@@ -135,12 +135,14 @@ function renderDashboardMarkup(
   `, container);
 }
 
-function renderWorkspaceCharts(wsBreakdown: { labels: string[]; values: number[] }, harnessBreakdown: { labels: string[]; requests: number[] }): void {
+function renderWorkspaceCharts(wsBreakdown: WorkspaceBreakdown, harnessBreakdown: { labels: string[]; requests: number[] }): void {
   const wsColors = wsBreakdown.labels.map((_: string, i: number) => PALETTE[i % PALETTE.length]);
+  // The host sends folder names and `~` paths, never the home folder: hover shows the path.
+  const wsTooltip = { callbacks: { title: (items: { dataIndex: number }[]) => wsBreakdown.paths?.[items[0]?.dataIndex] ?? '' } };
   createChart('wsChart', 'doughnut', {
     labels: wsBreakdown.labels,
     datasets: [{ data: wsBreakdown.values, backgroundColor: wsColors }],
-  }, { plugins: { legend: { position: 'right' } } });
+  }, { plugins: { legend: { position: 'right' }, tooltip: wsTooltip } });
 
   const wsChartWrap = document.getElementById('wsChart')?.closest('.chart-wrap') as HTMLElement | null;
   const wsModal = document.getElementById('wsChartModal');
@@ -152,7 +154,7 @@ function renderWorkspaceCharts(wsBreakdown: { labels: string[]; values: number[]
       createChart('wsChartFull', 'doughnut', {
         labels: wsBreakdown.labels,
         datasets: [{ data: wsBreakdown.values, backgroundColor: wsColors }],
-      }, { plugins: { legend: { position: 'bottom', labels: { font: { size: 12 }, padding: 8, boxWidth: 14 } } } });
+      }, { plugins: { legend: { position: 'bottom', labels: { font: { size: 12 }, padding: 8, boxWidth: 14 } }, tooltip: wsTooltip } });
     });
     document.getElementById('wsChartModalClose')?.addEventListener('click', () => {
       wsModal.classList.remove('chart-modal-open');
@@ -192,14 +194,14 @@ export async function renderDashboard(container: HTMLElement, currentFilter: Dat
   const [stats, daily, wsBreakdown, harnessBreakdown, antiPatterns, codeProd] = await rpcAllSettled([
     rpc<{ totalSessions: number; totalWorkspaces: number; totalRequests: number }>('getStats', currentFilter as Record<string, unknown>),
     rpc<DailyActivity>('getDailyActivity', currentFilter as Record<string, unknown>),
-    rpc<{ labels: string[]; values: number[] }>('getWorkspaceBreakdown', currentFilter as Record<string, unknown>),
+    rpc<WorkspaceBreakdown>('getWorkspaceBreakdown', currentFilter as Record<string, unknown>),
     rpc<{ labels: string[]; requests: number[] }>('getHarnessBreakdown', currentFilter as Record<string, unknown>),
     rpc<AntiPatternData>('getAntiPatterns', currentFilter as Record<string, unknown>),
     rpc<CodeProductionData>('getCodeProduction', currentFilter as Record<string, unknown>),
   ] as const, [
     { totalSessions: 0, totalWorkspaces: 0, totalRequests: 0 },
     emptyDaily,
-    { labels: [], values: [] },
+    { labels: [], values: [], paths: [] },
     { labels: [], requests: [] },
     emptyAntiPatterns,
     emptyCodeProd,

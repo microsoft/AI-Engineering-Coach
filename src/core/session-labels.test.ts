@@ -8,7 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { harnessLabel, lastSegment, PERSONAL_REPOSITORY, scrubBranch, scrubLabel, scrubRepository, scrubText } from './session-labels';
-import { isPromptText, readCliClient, readCliWorkspaceMeta, yamlScalar } from './session-workspace-meta';
+import { isPromptText, localScrubContext, readCliClient, readCliWorkspaceMeta, yamlScalar } from './session-workspace-meta';
 
 const ctx = { home: 'C:\\Users\\Dev', names: ['Dev', 'octo-dev', 'me'], handles: ['octo-dev'] };
 
@@ -197,5 +197,26 @@ describe('automatic Copilot titles', () => {
   it('reads which client started the session', () => {
     expect(readCliClient(write(['name: x', 'client_name: github/cli']))).toBe('github/cli');
     expect(readCliClient(path.join(dir, 'missing'))).toBe('');
+  });
+});
+
+describe('signed-in accounts', () => {
+  it('reads the GitHub handles again when the user signs in as another account while the extension runs', () => {
+    const saved = process.env.HOME;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aec-sign-in-'));
+    const config = path.join(home, '.copilot', 'config.json');
+    fs.mkdirSync(path.dirname(config));
+    process.env.HOME = home;
+    try {
+      fs.writeFileSync(config, JSON.stringify({ lastLoggedInUser: { login: 'octo-one' } }));
+      expect(localScrubContext().handles).toEqual(['octo-one']);
+      fs.writeFileSync(config, JSON.stringify({ lastLoggedInUser: { login: 'octo-two' } }));
+      const later = new Date(Date.now() + 60_000);
+      fs.utimesSync(config, later, later);
+      expect(localScrubContext().handles).toEqual(['octo-two']);
+    } finally {
+      process.env.HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

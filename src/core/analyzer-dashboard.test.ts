@@ -220,6 +220,7 @@ describe('DashboardAnalyzer', () => {
       expect(result.labels[0]).toBe('big-project');
       expect(result.values[0]).toBe(3);
     });
+
   });
 
   describe('getHourlyDistribution', () => {

@@ -64,3 +64,5 @@ The dashboard includes an inline preview of the Skill Finder. It scans your prom
 ## Daily Activity
 
 A bar chart shows requests, sessions, lines of code, and active workspaces over the selected time range. Tabs let you switch between these metrics. Below the chart, donut charts break down activity by workspace and by harness (VS Code, Claude, etc.).
+
+Workspaces are named by their folder's name everywhere in the extension, the `@aicoach` chat tool and the summary export, never by their path; a workspace opened in your home folder reads `~`. In **Top Workspaces by Requests**, two folders with the same name are kept apart by adding their parent folders (`team-a/api`, `team-b/api`). Hovering a slice shows the folder's path with `~` instead of your home folder, and a folder named after your account (for example a home folder on a remote machine) as `…`.

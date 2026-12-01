@@ -147,11 +147,16 @@ export function scrubLabel(value: string, ctx: ScrubContext, max = MAX_NAME, nam
 /** A branch without a GitHub handle prefix (`handle/topic`, `handle-topic`), scrubbed like a label. Only signed-in
  *  handles are removed as prefixes: `vscode/fix` or `feature-x` keep theirs, and another of your names (the OS account)
  *  becomes `[name]` where it stands. */
+/** The GitHub handles in `ctx` that can be removed from names, longest first: generic account names are words. */
+export function knownHandles(ctx: ScrubContext): string[] {
+  const handles = [...new Set((ctx.handles ?? []).map(h => h.trim()).filter(h => h && !GENERIC_ACCOUNTS.has(h.toLowerCase())))];
+  return handles.sort((a, b) => b.length - a.length);
+}
+
 export function scrubBranch(value: string, ctx: ScrubContext): string {
   let out = value.trim();
   // Handles are known exactly, so even a short one is removed when it is the branch's first word.
-  const handles = [...new Set((ctx.handles ?? []).map(h => h.trim()).filter(h => h && !GENERIC_ACCOUNTS.has(h.toLowerCase())))];
-  for (const name of handles.sort((a, b) => b.length - a.length)) {
+  for (const name of knownHandles(ctx)) {
     out = out.replace(new RegExp(`^${escapeRegExp(name)}[/_-]`, 'i'), '');
   }
   return scrubLabel(out, ctx, MAX_BRANCH, '[name]');

@@ -9,13 +9,27 @@ import { after, before, describe, it } from 'mocha';
 import { Dashboard } from '../dashboard';
 import { assertFamilyFixturesUnchanged, FAMILY, fixturePaths, scenarioContext } from '../fixtures';
 
-describe('Packaged VSIX with a synthetic Copilot App session family', () => {
-  const dashboard = new Dashboard();
+/** The workspace folder is `<handle>-shop` under the home folder: the sidebar lists it as `shop`, never a path. */
+async function expectWorkspaceShop(dashboard: Dashboard): Promise<void> {
+  await dashboard.expectStats({ Workspaces: '1' });
+  await dashboard.click('#ws-filter-input');
+  await dashboard.waitForText('#ws-filter-list .combobox-item', 'shop', true);
+  assert.deepEqual((await dashboard.texts('#ws-filter-list .combobox-item')).filter(name => /[\\/]/.test(name) || name.includes(FAMILY.handle)), []);
+  await dashboard.click('.dash-stat'); // a click outside closes the list
+}
+
+/** The Patterns project card, which the `@aicoach` tools' workspace names share, reads `shop`. */
+async function expectProjectCardShop(dashboard: Dashboard): Promise<void> {
+  await dashboard.navigate('patterns', 'Activity Patterns');
+  await dashboard.click('#patternTabs [data-tab="projects"]');
+  await dashboard.waitForText('#tabProjects .proj-name', 'shop', true);
+  assert.deepEqual((await dashboard.texts('#tabProjects .proj-name')).filter(name => name.includes(FAMILY.handle)), []);
+}
+
+describe('Packaged VSIX with a synthetic Copilot App session family', () => {  const dashboard = new Dashboard();
   const { root, timestamp } = scenarioContext();
 
-  before(async () => {
-    await dashboard.open();
-  });
+  before(() => dashboard.open());
 
   after(async () => {
     await assertFamilyFixturesUnchanged(root, timestamp);
@@ -23,6 +37,9 @@ describe('Packaged VSIX with a synthetic Copilot App session family', () => {
     assert.match(runtime, new RegExp(`\\[panel\\] parse-complete[^\\n]*sessions=${FAMILY.sessions}`));
     assert.doesNotMatch(runtime, /uncaught-exception|unhandled-rejection|loadData-error/);
   });
+
+  it('names the Copilot workspace by its folder, without the home path or the GitHub handle', () => expectWorkspaceShop(dashboard));
+
 
   it('draws the family as a session tree with autonomy KPIs', async () => {
     await dashboard.expectStats({ Sessions: String(FAMILY.sessions), Requests: String(FAMILY.requests) });
@@ -58,4 +75,6 @@ describe('Packaged VSIX with a synthetic Copilot App session family', () => {
     await dashboard.waitForText('#tlxFamilyDetail .meta', 'Repository A');
     await dashboard.snapshot('03-masked', 'Families with Mask names on: no session names, branches or repositories');
   });
+
+  it('names the Patterns project card by its folder, without the GitHub handle', () => expectProjectCardShop(dashboard));
 });

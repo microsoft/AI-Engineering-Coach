@@ -728,7 +728,8 @@ function getMockData(method, params) {
 
     getWorkspaceBreakdown: () => ({
       labels: ['my-api', 'frontend-app', 'data-pipeline', 'mobile-sdk', 'infra-tools'],
-      values: [980, 720, 510, 401, 230]
+      values: [980, 720, 510, 401, 230],
+      paths: ['~/src/my-api', '~/src/frontend-app', '/srv/data-pipeline', '~/mobile-sdk', '~/infra-tools']
     }),
 
     getGitHubAppMetrics: () => {
