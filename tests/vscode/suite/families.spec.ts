@@ -68,8 +68,6 @@ describe('Packaged VSIX with a synthetic Copilot App session family', () => {  c
     await dashboard.snapshot('02-families', 'Families: one delegation you stepped into, with what the logs show and a habit to consider');
   });
 
-  it('names the Patterns project card by its folder, without the GitHub handle', () => expectProjectCardShop(dashboard));
-
   it('masks names before a screenshot', async () => {
     await dashboard.click('#tlxMask');
     await dashboard.waitForText('#tlxFamilyDetail h2', 'Session 1', true);
@@ -77,4 +75,6 @@ describe('Packaged VSIX with a synthetic Copilot App session family', () => {  c
     await dashboard.waitForText('#tlxFamilyDetail .meta', 'Repository A');
     await dashboard.snapshot('03-masked', 'Families with Mask names on: no session names, branches or repositories');
   });
+
+  it('names the Patterns project card by its folder, without the GitHub handle', () => expectProjectCardShop(dashboard));
 });
