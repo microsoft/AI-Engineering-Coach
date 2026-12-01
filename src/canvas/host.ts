@@ -11,10 +11,12 @@
  * is no local language model in canvas mode. */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { fork } from 'child_process';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { Analyzer } from '../core/analyzer';
+import { currentWorkspaceName } from '../core/display-path';
 import { findLogsDirs, parseAllLogsViaWorker, type LoadProgress, type ParseResult } from '../core/parser';
 import { getRpcHandler } from '../webview/panel-rpc';
 import { pickProgressTotals } from '../webview/panel-progress-throttle';
@@ -85,7 +87,8 @@ export function createCanvasHost(options: CanvasHostOptions): CanvasHost {
   let ready = false;
   let loadError: string | undefined;
   let started = false;
-  const currentWorkspace = options.repoName ?? '';
+  // Sessions name a workspace opened on the home folder `~`; the Current filter matches that name.
+  const currentWorkspace = currentWorkspaceName(options.repoName ?? '', os.homedir());
   // The packaged canvas provider is not necessarily a Node executable.
   const forkNode: ForkFn = (file, args, opts) => fork(file, args, { ...opts, execPath: 'node', stdio: ['ignore', 2, 2, 'ipc'] });
 

@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { displayFolderName, hideAccountName, redactHomePaths, shortenHomePath, workspaceDisplayLabels, workspaceFolderName, workspaceRootKey } from './display-path';
+import { currentWorkspaceName, displayFolderName, hideAccountName, redactHomePaths, shortenHomePath, workspaceDisplayLabels, workspaceFolderName, workspaceRootKey } from './display-path';
 
 describe('shortenHomePath', () => {
   it('replaces the home folder in a Windows long path (the Copilot app logs these)', () => {
@@ -107,6 +107,12 @@ describe('workspaceFolderName', () => {
   it('names a remote home ~ even when the account name is short', () => {
     expect(workspaceFolderName('/remote/home/al', '/home/al')).toBe('~');
     expect(workspaceDisplayLabels([{ name: 'al' }], '/home/al')[0].label).toBe('~');
+  });
+
+  it('names the open window the same way, so the Current filter matches a home-folder window', () => {
+    expect(currentWorkspaceName('Dev', home)).toBe('~');
+    expect(currentWorkspaceName('my-api', home)).toBe('my-api');
+    expect(currentWorkspaceName('', home)).toBe('');
   });
 
   it('works with a drive-root home and returns nothing for a bare root', () => {

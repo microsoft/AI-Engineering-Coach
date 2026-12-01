@@ -108,6 +108,12 @@ export function workspaceFolderName(root: string, home: string): string {
   return hideHomeName(displayFolderName(shown), accountName(home));
 }
 
+/** The open window's name in the form sessions are named by, so the Current workspace filter still finds a window
+ *  opened on the home folder: its name (the account name) becomes `~`. */
+export function currentWorkspaceName(windowName: string, home: string): string {
+  return windowName ? hideHomeName(windowName, accountName(home)) : '';
+}
+
 /** One comparable key per folder: separators, long-path forms, trailing separators and, for
  *  Windows paths, case don't matter. */
 export function workspaceRootKey(root: string): string {

@@ -6,9 +6,11 @@
 /* Webview panel manager -- creates and manages the dashboard webview shell */
 
 import { fork } from 'child_process';
+import * as os from 'os';
 import * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
 import { saveSidebarStats } from '../core/cache';
+import { currentWorkspaceName } from '../core/display-path';
 import { clearCache, findLogsDirs, parseAllLogsViaWorker, ParseResult, type LoadProgress } from '../core/parser';
 import { hasExternalHarnessSources } from '../core/parser-harnesses';
 import { runtimeDebug } from '../core/runtime-debug';
@@ -213,7 +215,7 @@ export class DashboardPanel {
     const publishReady = () => {
       this.updateSidebarStats();
       this.dataReady = true;
-      safePost({ type: 'dataReady', currentWorkspace: vscode.workspace.name || '', ...this.skippedCounts() });
+      safePost({ type: 'dataReady', currentWorkspace: currentWorkspaceName(vscode.workspace.name ?? '', os.homedir()), ...this.skippedCounts() });
       const pendingMessages = this.pendingMessages;
       this.pendingMessages = [];
       for (const message of pendingMessages) this.handleMessage(message);
@@ -326,7 +328,7 @@ export class DashboardPanel {
       this.pageLoaded = true;
       if (this.pendingPage !== undefined) return this.replacePage();
       if (this.dataReady) {
-        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: vscode.workspace.name || '', ...this.skippedCounts() });
+        this.panel.webview.postMessage({ type: 'dataReady', currentWorkspace: currentWorkspaceName(vscode.workspace.name ?? '', os.homedir()), ...this.skippedCounts() });
       } else if (this.lastProgress) {
         this.panel.webview.postMessage({ type: 'progress', ...this.lastProgress });
       }

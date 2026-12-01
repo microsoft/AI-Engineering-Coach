@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
+import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
@@ -141,6 +143,18 @@ describe('dashboard startup', () => {
     });
     expect(mocks.parse).not.toHaveBeenCalled();
     expect(mocks.warmUp).not.toHaveBeenCalled();
+  });
+
+  it('names a window opened on the home folder "~", as its sessions are named, so the Current filter finds them', async () => {
+    const workspace = (await import('vscode')).workspace as { name?: string };
+    workspace.name = path.basename(os.homedir());
+    try {
+      panelCache.store(result, new Analyzer([]));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.objectContaining({ type: 'dataReady', currentWorkspace: '~' })));
+    } finally {
+      workspace.name = 'test-workspace';
+    }
   });
 
   it('starts a fresh sync after closing a cached dashboard', async () => {

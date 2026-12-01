@@ -524,6 +524,8 @@ export function parseCLIWorkspaceName(wsYamlPath: string): string {
 export function parseCLIWorkspaceFolderPath(wsYamlPath: string): string | null {
   try {
     const cwd = yamlScalar(readFile(wsYamlPath), 'cwd').trim();
+    // Windows long (`\\?\C:\…`) and UNC (`\\server\share`) paths are absolute too; the Copilot app logs the first.
+    if (/^[\\/]{2}[^\\/]/.test(cwd)) return cwd.replace(/[\\/]+$/, '');
     if (!cwd.startsWith('/') && !/^[A-Za-z]:/.test(cwd)) return null;
     return cwd.replace(/\/+$/, '');
   } catch (e) {
