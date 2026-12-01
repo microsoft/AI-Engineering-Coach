@@ -111,17 +111,18 @@ function hideHomeName(name: string, account: string): string {
   return account !== '' && name.toLowerCase() === account.toLowerCase() ? '~' : name;
 }
 
-/** One folder name without a GitHub handle the user signed in with (`handles`, longest first), by the rule branch
- *  names follow (`scrubBranch`): the Copilot app names a worktree folder `<handle>-<words>`, which becomes `<words>`;
- *  a folder named just the handle is `…`. */
+/** One folder name without a GitHub handle the user signed in with (`handles`, longest first). Handles are known
+ *  exactly, so one is removed wherever it is a whole `-`/`_`-separated part of the name: the Copilot app names a
+ *  worktree `<handle>-<words>` (→ `<words>`) and a pull request's `pr-<n>-<handle>-<words>` (→ `pr-<n>-<words>`). A
+ *  folder named just the handle is `…`. */
 function hideHandle(name: string, handles: readonly string[]): string {
-  const lower = name.toLowerCase();
+  let out = name;
   for (const handle of handles) {
-    const h = handle.toLowerCase();
-    if (lower === h) return '…';
-    if (lower.length > h.length + 1 && lower.startsWith(h) && (name[h.length] === '-' || name[h.length] === '_')) return name.slice(h.length + 1);
+    if (out.toLowerCase() === handle.toLowerCase()) return '…';
+    out = out.replace(new RegExp(`(?<=^|[-_])${escapeRegExp(handle)}(?:[-_]|$)`, 'gi'), '');
   }
-  return name;
+  if (out === name) return name;
+  return out.replaceAll(/^[-_]+|[-_]+$/g, '') || '…';
 }
 
 /** Every folder name in `p` without a signed-in GitHub handle (see `hideHandle`). */

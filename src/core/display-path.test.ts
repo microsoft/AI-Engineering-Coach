@@ -220,12 +220,14 @@ describe('signed-in GitHub handles', () => {
   const home = '/home/dev';
   const handles = ['octo-dev'];
 
-  it('removes a handle at the start of a folder name, as the Copilot app names a worktree, and hides a folder named just the handle', () => {
+  it('removes a handle that is a whole part of a folder name, as Copilot app worktree and pull request folders have it, and hides a folder named just the handle', () => {
     expect(workspaceFolderName('/repos/checkouts/api/octo-dev-brave-otter', home, handles)).toBe('brave-otter');
     expect(workspaceFolderName('/repos/Octo-Dev_api', home, handles)).toBe('api');
     expect(workspaceFolderName('/repos/octo-dev', home, handles)).toBe('…');
     expect(workspaceFolderName('/repos/octo-devtools', home, handles)).toBe('octo-devtools');
-    expect(workspaceFolderName('/repos/my-octo-dev-api', home, handles)).toBe('my-octo-dev-api');
+    expect(workspaceFolderName('/repos/pr-321-octo-dev-release-notes', home, handles)).toBe('pr-321-release-notes');
+    expect(workspaceFolderName('/repos/feature-octo-dev', home, handles)).toBe('feature');
+    expect(workspaceFolderName('/repos/octo-developer-api', home, handles)).toBe('octo-developer-api');
   });
 
   it('removes it from labels, hover paths and the Current filter name', () => {
