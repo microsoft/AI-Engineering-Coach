@@ -90,6 +90,21 @@ function accountName(home: string): string {
   return normalizeSeparators(home).replace(/\/+$/, '').split('/').pop() ?? '';
 }
 
+/** Where another account's home folder name sits in `p` (a remote, WSL or other user's home, which `~` doesn't
+ *  cover): the segment after `home` or `Users` at the root of a path, a drive, a UNC share or a URI's host. */
+function otherHomeAccount(p: string): { start: number; end: number } | null {
+  const match = /^(?:[a-z][\w+.-]*:\/\/[^\\/]*|[\\/]{2}[^\\/?]+[\\/][^\\/]+|[A-Za-z]:)?[\\/](?:home|Users)[\\/]([^\\/]+)(?=[\\/]|$)/i.exec(p);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return { start: end - match[1].length, end };
+}
+
+/** `p` with another account's home folder name replaced by `…`. */
+function hideOtherHomeAccount(p: string): string {
+  const at = otherHomeAccount(p);
+  return at ? `${p.slice(0, at.start)}…${p.slice(at.end)}` : p;
+}
+
 /** A folder name equal to the account name is a home folder (local or remote): shown as `~`. An exact match, so
  *  unlike `hideAccountName` even a short account name is hidden. */
 function hideHomeName(name: string, account: string): string {
@@ -104,7 +119,7 @@ function hideHomeName(name: string, account: string): string {
  */
 export function workspaceFolderName(root: string, home: string): string {
   const shown = shortenHomePath(root.trim(), home).replace(/[\\/]+$/, '');
-  if (shown === '~') return '~';
+  if (shown === '~' || otherHomeAccount(shown)?.end === shown.length) return '~';
   return hideHomeName(displayFolderName(shown), accountName(home));
 }
 
@@ -135,7 +150,7 @@ export interface WorkspaceLabelInput {
  */
 export function workspaceDisplayLabels(entries: readonly WorkspaceLabelInput[], home: string): { label: string; path: string }[] {
   const account = accountName(home);
-  const paths = entries.map(e => e.root ? hideAccountName(shortenHomePath(e.root.trim(), home), account).replace(/[\\/]+$/, '') : '');
+  const paths = entries.map(e => e.root ? hideOtherHomeAccount(hideAccountName(shortenHomePath(e.root.trim(), home), account)).replace(/[\\/]+$/, '') : '');
   const segments = paths.map(p => normalizeSeparators(p).split('/').filter(Boolean));
   const labels = entries.map(e => hideHomeName(e.name, account));
   const groups = new Map<string, number[]>();

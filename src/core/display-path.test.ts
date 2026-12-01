@@ -99,9 +99,10 @@ describe('workspaceFolderName', () => {
     expect(workspaceFolderName('vscode-remote://wsl+ubuntu/home/dev', home)).toBe('~');
   });
 
-  it('keeps a folder that only starts like the home folder', () => {
-    expect(workspaceFolderName('/home/dev team', '/home/dev')).toBe('dev team');
-    expect(workspaceFolderName('/home/devops', '/home/dev')).toBe('devops');
+  it('keeps a folder that only starts like the home folder out of ~, and hides it as another account', () => {
+    expect(workspaceFolderName('/home/dev team/api', '/home/dev')).toBe('api');
+    expect(workspaceFolderName('/home/devops/api', '/home/dev')).toBe('api');
+    expect(workspaceDisplayLabels([{ name: 'api', root: '/home/dev team/api' }], '/home/dev')[0].path).toBe('/home/…/api');
   });
 
   it('names a remote home ~ even when the account name is short', () => {
@@ -175,5 +176,32 @@ describe('workspaceDisplayLabels', () => {
     expect(shown.map(s => s.path)).toEqual(['/home/…/api', '\\\\wsl.localhost\\Ubuntu\\home\\…\\src\\api', '/home/…']);
     expect(shown.map(s => s.label)).toEqual(['…/api', 'src/api', '~']);
     expect(JSON.stringify(shown)).not.toMatch(/dev/i);
+  });
+});
+
+describe('another account\'s home folder', () => {
+  const home = 'C:\\Users\\Dev';
+
+  it('hides a remote, WSL or other user\'s account name in hover paths and labels, even when it differs from yours', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: '/home/alex/work/api' },
+      { name: 'api', root: '\\\\wsl.localhost\\Ubuntu\\home\\alex\\api' },
+      { name: 'web', root: 'vscode-remote://ssh-remote+box/home/alex/web' },
+      { name: 'tools', root: 'D:\\Users\\alex\\tools' },
+      { name: 'data', root: '/srv/home/alex/data' },
+    ], home);
+    expect(shown.map(s => s.path)).toEqual([
+      '/home/…/work/api', '\\\\wsl.localhost\\Ubuntu\\home\\…\\api', 'vscode-remote://ssh-remote+box/home/…/web',
+      'D:\\Users\\…\\tools', '/srv/home/alex/data',
+    ]);
+    expect(shown.map(s => s.label)).toEqual(['work/api', '…/api', 'web', 'tools', 'data']);
+  });
+
+  it('names a workspace that is another account\'s home folder ~', () => {
+    expect(workspaceFolderName('/home/alex', home)).toBe('~');
+    expect(workspaceFolderName('\\\\wsl.localhost\\Ubuntu\\home\\alex\\', home)).toBe('~');
+    expect(workspaceFolderName('/Users/alex', home)).toBe('~');
+    expect(workspaceFolderName('/home/alex/api', home)).toBe('api');
+    expect(workspaceFolderName('/srv/home/alex', home)).toBe('alex');
   });
 });
