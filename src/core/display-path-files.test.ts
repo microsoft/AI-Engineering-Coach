@@ -85,6 +85,17 @@ describe('fileDisplayPath privacy', () => {
     expect(fileDisplayPath('\\\\wsl.localhost\\Ubuntu\\home\\alice\\a.ts', undefined, WIN_HOME)).toBe('//wsl.localhost/Ubuntu/home/…/a.ts');
   });
 
+});
+
+describe('fileDisplayPath across folders and machines', () => {
+  it('hides other accounts below a workspace opened above the home folders', () => {
+    expect(fileDisplayPath('/Users/alice/proj/a.ts', '/Users', '/Users/dev')).toBe('…/proj/a.ts');
+    expect(fileDisplayPath('/home/bob/a.ts', '/home', POSIX_HOME)).toBe('…/a.ts');
+    expect(fileDisplayPath('/mnt/c/Users/alice/a.ts', '/mnt/c', POSIX_HOME)).toBe('Users/…/a.ts');
+    expect(fileDisplayPath('C:\\Users\\alice\\a.ts', 'C:\\', WIN_HOME)).toBe('Users/…/a.ts');
+    expect(fileDisplayPath('/home/dev/a.ts', '/', POSIX_HOME)).toBe('~/a.ts');
+  });
+
   it('keeps the host of a file URI, so it matches its UNC workspace folder', () => {
     const root = '\\\\wsl.localhost\\Ubuntu\\home\\alice\\repo';
     expect(fileDisplayPath('file://wsl.localhost/Ubuntu/home/alice/repo/src/a.ts', root, WIN_HOME)).toBe('src/a.ts');
@@ -146,6 +157,23 @@ describe('rankFiles', () => {
 });
 
 describe('rankFiles counting', () => {
+  it('keeps the case of files on a WSL share, which is case-sensitive', () => {
+    expect(rankFiles(perRequest([
+      { file: '\\\\wsl.localhost\\Ubuntu\\srv\\repo\\Foo.ts' }, { file: '\\\\WSL.LOCALHOST\\ubuntu\\srv\\repo\\Foo.ts' },
+      { file: '\\\\wsl.localhost\\Ubuntu\\srv\\repo\\foo.ts' }, { file: '\\\\server\\Share\\A.ts' }, { file: '\\\\SERVER\\share\\a.ts' },
+    ]), 5, WIN_HOME)).toEqual([
+      { label: '//wsl.localhost/Ubuntu/srv/repo/Foo.ts', count: 2 }, { label: '//server/Share/A.ts', count: 2 },
+      { label: '//wsl.localhost/Ubuntu/srv/repo/foo.ts', count: 1 },
+    ]);
+  });
+
+  it('names clashing files by their workspace folder, without another account\'s name', () => {
+    expect(rankFiles(perRequest([
+      { file: '/home/alice/src/app.ts', root: '/home/alice', workspace: 'alice' },
+      { file: '/home/bob/src/app.ts', root: '/home/bob', workspace: 'bob' },
+    ]), 5, WIN_HOME).map(f => f.label)).toEqual(['…/src/app.ts', '…/src/app.ts (2)']);
+  });
+
   it('counts a file once when another workspace references it, and labels it inside its own', () => {
     expect(rankFiles(perRequest([
       { file: '/home/dev/web/notes.md', root: '/home/dev/api', workspace: 'api' },

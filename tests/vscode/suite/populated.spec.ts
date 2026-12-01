@@ -115,14 +115,19 @@ describe('Packaged VSIX with synthetic sessions', () => {
   });
 
   it('lists referenced files relative to their workspace, never by the home folder', async () => {
+    // Context Quality is the default tab.
     await dashboard.click('#sidebar [data-page="config-health"]');
-    await dashboard.click('[data-tab="config-quality"]');
     await dashboard.click('.ctx-provision-row');
-    await dashboard.waitForText('#ctxProvisionDetailPanel', 'Top Referenced Files');
-    await dashboard.waitForText('#ctxProvisionDetailPanel', `src/${PROJECT_NAMES[0]}-day-`);
-    assertRelativeFiles(await dashboard.labels('#ctxProvisionDetailPanel', 'Top Referenced Files'), 5);
+    // Read from the page, not the screen: on a small window the list is below the fold.
+    let files: string[] = [];
+    await VSBrowser.instance.driver.wait(async () => {
+      files = await dashboard.labels('#ctxProvisionDetailPanel', 'Top Referenced Files');
+      return files.length > 0;
+    }, 30_000, 'Expected the Top Referenced Files list');
+    assertRelativeFiles(files, 5);
     assertNoHomePath(await dashboard.shownStrings('#ctxProvisionDetailPanel'), fixturePaths(root).home);
     await dashboard.expectHealthy();
+    await dashboard.scrollTo('#ctxProvisionDetailPanel');
     await dashboard.snapshot('05-context-files', 'Context Health: top referenced files, relative to each synthetic project');
   });
 

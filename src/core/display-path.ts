@@ -123,6 +123,8 @@ interface LocatedFile {
   /** The path inside the session's workspace folder, or the path as logged when it was logged relative. */
   relative?: string;
   path: string;
+  /** The session's workspace folder, normalized. */
+  root?: string;
   workspace?: string;
 }
 
@@ -161,8 +163,11 @@ function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || /^[A-Za-z]:/.test(p) || REMOTE_URI.test(p);
 }
 
-/** Windows paths (on a drive or a share) compare without case. */
+/** Windows paths (on a drive or a share) compare without case. A WSL share holds a Linux file system: only its host
+ *  and distribution do. */
 function caseKey(p: string): string {
+  const wsl = /^\/\/(?:wsl\.localhost|wsl\$)\/[^/]+/i.exec(p);
+  if (wsl) return wsl[0].toLowerCase() + p.slice(wsl[0].length);
   return /^(?:[A-Za-z]:|\/\/)/.test(p) ? p.toLowerCase() : p;
 }
 
@@ -180,9 +185,9 @@ function locateFile(entry: FileLabelInput): LocatedFile {
   const { workspace } = entry;
   // Logged relative, with no folder to resolve it against: the workspace and the path name it.
   if (!isAbsolutePath(logged) && !isAbsolutePath(root)) return { key: `${workspace ?? ''}\0${logged}`, relative: logged, path: logged, workspace };
+  if (!isAbsolutePath(root)) return { key: caseKey(logged), path: logged, workspace };
   const path = isAbsolutePath(logged) ? logged : normalizeFilePath(`${root}/${logged}`);
-  const relative = isAbsolutePath(root) ? relativeTo(path, root) : undefined;
-  return { key: caseKey(path), relative, path, workspace };
+  return { key: caseKey(path), relative: relativeTo(path, root), path, root, workspace };
 }
 
 /** Another account's home in a WSL mount of a Windows drive (`/mnt/c/Users/alice`) or on a share named `home` or
@@ -191,10 +196,16 @@ function hideMountedHomeAccount(p: string): string {
   return p.replace(/^((?:\/mnt\/[a-z]|\/\/[^/]+)\/(?:home|Users)\/)[^/]+(?=\/|$)/i, '$1…');
 }
 
+/** `p` with the account name and other accounts' home folder names as `…`; each replaces one whole segment. */
+function hideAccounts(p: string, home: string): string {
+  return hideMountedHomeAccount(hideOtherHomeAccount(hideAccountName(p, accountName(home))));
+}
+
 function fileLabel(file: LocatedFile, home: string): string {
-  const account = accountName(home);
-  if (file.relative !== undefined) return hideAccountName(file.relative, account);
-  return hideMountedHomeAccount(hideOtherHomeAccount(hideAccountName(normalizeSeparators(shortenHomePath(file.path, home)), account)));
+  if (file.relative === undefined) return hideAccounts(normalizeSeparators(shortenHomePath(file.path, home)), home);
+  if (file.root === undefined) return hideAccountName(file.relative, accountName(home));
+  // Hide accounts in the whole path, so a workspace opened above the home folders (`/home`) doesn't show them.
+  return hideAccounts(file.path, home).split('/').slice(-file.relative.split('/').length).join('/');
 }
 
 /**
@@ -233,8 +244,10 @@ export function rankFiles(requests: Iterable<readonly FileLabelInput[]>, limit: 
   const labels = plain.map((label, i) => {
     const { file } = top[i];
     const shared = plain.some((other, j) => j !== i && other === label);
-    if (!shared || file.relative === undefined || !file.workspace) return label;
-    return `${displayFolderName(fileLabel(locateFile({ file: file.workspace }), home))}/${label}`;
+    // The workspace folder's name, read from the folder when known, so another account's home shows as `…`.
+    const folder = file.root ?? file.workspace;
+    if (!shared || file.relative === undefined || !folder) return label;
+    return `${displayFolderName(fileLabel(locateFile({ file: folder }), home))}/${label}`;
   });
   const shown = new Map<string, number>();
   return labels.map((label, i) => {
