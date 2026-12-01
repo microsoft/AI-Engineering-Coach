@@ -111,22 +111,42 @@ function hideHomeName(name: string, account: string): string {
   return account !== '' && name.toLowerCase() === account.toLowerCase() ? '~' : name;
 }
 
+/** One folder name without a GitHub handle the user signed in with (`handles`, longest first), by the rule branch
+ *  names follow (`scrubBranch`): the Copilot app names a worktree folder `<handle>-<words>`, which becomes `<words>`;
+ *  a folder named just the handle is `…`. */
+function hideHandle(name: string, handles: readonly string[]): string {
+  const lower = name.toLowerCase();
+  for (const handle of handles) {
+    const h = handle.toLowerCase();
+    if (lower === h) return '…';
+    if (lower.length > h.length + 1 && lower.startsWith(h) && (name[h.length] === '-' || name[h.length] === '_')) return name.slice(h.length + 1);
+  }
+  return name;
+}
+
+/** Every folder name in `p` without a signed-in GitHub handle (see `hideHandle`). */
+function hideHandles(p: string, handles: readonly string[]): string {
+  if (handles.length === 0) return p;
+  return p.split(/([\\/])/).map(part => (part === '/' || part === '\\' ? part : hideHandle(part, handles))).join('');
+}
+
 /**
  * The name a workspace is shown and grouped by: its folder's name, for either separator and
  * Windows long paths, or `~` for the home folder (or a folder named after the account, as a
- * remote home is), so neither the path nor the user name reaches the screen. '' when `root`
- * has no folder name (empty or a bare root).
+ * remote home is), so neither the path nor the user name reaches the screen. A signed-in GitHub
+ * handle (`handles`, longest first) is removed from it (see `hideHandle`). '' when `root` has no
+ * folder name (empty or a bare root).
  */
-export function workspaceFolderName(root: string, home: string): string {
+export function workspaceFolderName(root: string, home: string, handles: readonly string[] = []): string {
   const shown = shortenHomePath(root.trim(), home).replace(/[\\/]+$/, '');
   if (shown === '~' || otherHomeAccount(shown)?.end === shown.length) return '~';
-  return hideHomeName(displayFolderName(shown), accountName(home));
+  return hideHandle(hideHomeName(displayFolderName(shown), accountName(home)), handles);
 }
 
 /** The open window's name in the form sessions are named by, so the Current workspace filter still finds a window
- *  opened on the home folder: its name (the account name) becomes `~`. */
-export function currentWorkspaceName(windowName: string, home: string): string {
-  return windowName ? hideHomeName(windowName, accountName(home)) : '';
+ *  opened on the home folder (its name, the account name, becomes `~`) or on a folder named with a GitHub handle. */
+export function currentWorkspaceName(windowName: string, home: string, handles: readonly string[] = []): string {
+  return windowName ? hideHandle(hideHomeName(windowName, accountName(home)), handles) : '';
 }
 
 /** One comparable key per folder: separators, long-path forms, trailing separators and, for
@@ -145,14 +165,15 @@ export interface WorkspaceLabelInput {
 /**
  * Labels and hover paths for a list of workspaces. A label is the folder name; workspaces that
  * share one get parent folders added until they differ (`team-a/api`, `team-b/api`), then a
- * number. The hover path is the folder with the home folder as `~` and the account name hidden,
- * or the label when no folder was logged.
+ * number. The hover path is the folder with the home folder as `~` and the account name and
+ * signed-in GitHub handles hidden, or the label when no folder was logged.
  */
-export function workspaceDisplayLabels(entries: readonly WorkspaceLabelInput[], home: string): { label: string; path: string }[] {
+export function workspaceDisplayLabels(entries: readonly WorkspaceLabelInput[], home: string, handles: readonly string[] = []): { label: string; path: string }[] {
   const account = accountName(home);
-  const paths = entries.map(e => e.root ? hideOtherHomeAccount(hideAccountName(shortenHomePath(e.root.trim(), home), account)).replace(/[\\/]+$/, '') : '');
+  // Other accounts' home folders first: an account named `home` would otherwise hide the `/home/` they are found by.
+  const paths = entries.map(e => e.root ? hideHandles(hideAccountName(hideOtherHomeAccount(shortenHomePath(e.root.trim(), home)), account), handles).replace(/[\\/]+$/, '') : '');
   const segments = paths.map(p => normalizeSeparators(p).split('/').filter(Boolean));
-  const labels = entries.map(e => hideHomeName(e.name, account));
+  const labels = entries.map(e => hideHandle(hideHomeName(e.name, account), handles));
   const groups = new Map<string, number[]>();
   for (const [i, label] of labels.entries()) groups.set(label, [...(groups.get(label) ?? []), i]);
   for (const group of groups.values()) {
@@ -168,11 +189,12 @@ export function workspaceDisplayLabels(entries: readonly WorkspaceLabelInput[], 
       pending = group.filter(i => group.some(j => j !== i && labels[j] === labels[i]));
     }
   }
-  const seen = new Map<string, number>();
+  // Number a label until no other shown label has it, so even a folder named like `web (2)` can't clash.
+  const taken = new Set<string>();
   return labels.map((label, i) => {
-    const n = (seen.get(label) ?? 0) + 1;
-    seen.set(label, n);
-    const shown = n > 1 ? `${label} (${n})` : label;
+    let shown = label;
+    for (let n = 2; taken.has(shown); n++) shown = `${label} (${n})`;
+    taken.add(shown);
     return { label: shown, path: paths[i] || shown };
   });
 }

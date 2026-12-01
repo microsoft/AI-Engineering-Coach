@@ -330,6 +330,21 @@ describe('parseCLIWorkspaceName', () => {
     expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
   });
 
+  it('removes the GitHub handle the user signed in with from a Copilot app worktree folder', () => {
+    const saved = process.env.HOME;
+    const home = makeTempDir();
+    fs.mkdirSync(path.join(home, '.copilot'));
+    fs.writeFileSync(path.join(home, '.copilot', 'config.json'), JSON.stringify({ lastLoggedInUser: { login: 'octo-dev' } }));
+    const wsYaml = path.join(makeTempDir(), 'workspace.yaml');
+    fs.writeFileSync(wsYaml, 'cwd: /repos/worktrees/shop/octo-dev-brave-otter\n');
+    process.env.HOME = home;
+    try {
+      expect(parseCLIWorkspaceName(wsYaml)).toBe('brave-otter');
+    } finally {
+      process.env.HOME = saved;
+    }
+  });
+
   it('reads a quoted cwd as YAML, for the name and the folder path alike', () => {
     const dir = makeTempDir();
     const wsYaml = path.join(dir, 'workspace.yaml');

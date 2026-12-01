@@ -197,11 +197,53 @@ describe('another account\'s home folder', () => {
     expect(shown.map(s => s.label)).toEqual(['work/api', '…/api', 'web', 'tools', 'data']);
   });
 
+  it('hides other accounts when the local account is named home', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'api', root: '/home/alice/api' },
+      { name: 'api', root: '/srv/team/api' },
+    ], '/home/home');
+    expect(shown.map(s => s.path)).toEqual(['/…/…/api', '/srv/team/api']);
+    expect(shown.map(s => s.label)).toEqual(['…/api', 'team/api']);
+    expect(JSON.stringify(shown)).not.toContain('alice');
+  });
+
   it('names a workspace that is another account\'s home folder ~', () => {
     expect(workspaceFolderName('/home/alex', home)).toBe('~');
     expect(workspaceFolderName('\\\\wsl.localhost\\Ubuntu\\home\\alex\\', home)).toBe('~');
     expect(workspaceFolderName('/Users/alex', home)).toBe('~');
     expect(workspaceFolderName('/home/alex/api', home)).toBe('api');
     expect(workspaceFolderName('/srv/home/alex', home)).toBe('alex');
+  });
+});
+
+describe('signed-in GitHub handles', () => {
+  const home = '/home/dev';
+  const handles = ['octo-dev'];
+
+  it('removes a handle at the start of a folder name, as the Copilot app names worktrees, and hides a folder named just the handle', () => {
+    expect(workspaceFolderName('/repos/worktrees/api/octo-dev-brave-otter', home, handles)).toBe('brave-otter');
+    expect(workspaceFolderName('/repos/Octo-Dev_api', home, handles)).toBe('api');
+    expect(workspaceFolderName('/repos/octo-dev', home, handles)).toBe('…');
+    expect(workspaceFolderName('/repos/octo-devtools', home, handles)).toBe('octo-devtools');
+    expect(workspaceFolderName('/repos/my-octo-dev-api', home, handles)).toBe('my-octo-dev-api');
+  });
+
+  it('removes it from labels, hover paths and the Current filter name', () => {
+    const shown = workspaceDisplayLabels([
+      { name: 'octo-dev-brave-otter', root: '/home/dev/worktrees/octo-dev/octo-dev-brave-otter' },
+      { name: 'api', root: '/srv/a/api' },
+      { name: 'api', root: '/srv/octo-dev-b/api' },
+    ], home, handles);
+    expect(shown).toEqual([
+      { label: 'brave-otter', path: '~/worktrees/…/brave-otter' },
+      { label: 'a/api', path: '/srv/a/api' },
+      { label: 'b/api', path: '/srv/b/api' },
+    ]);
+    expect(currentWorkspaceName('octo-dev-brave-otter', home, handles)).toBe('brave-otter');
+  });
+
+  it('numbers a label until no shown label has it, also when a folder is named like a numbered one', () => {
+    expect(workspaceDisplayLabels([{ name: 'web' }, { name: 'web (2)' }, { name: 'web' }], home).map(s => s.label))
+      .toEqual(['web', 'web (2)', 'web (3)']);
   });
 });

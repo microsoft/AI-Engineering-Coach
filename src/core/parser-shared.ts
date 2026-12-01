@@ -15,11 +15,18 @@ import { classifyWorkType, LANG_ALIASES } from './helpers';
 import { warnCore } from './log';
 import { SessionSchema } from './schemas';
 import { workspaceFolderName } from './display-path';
+import { knownHandles } from './session-labels';
+import { localScrubContext } from './session-workspace-meta';
+
+/** The GitHub handles the user signed in with (Copilot, gh), longest first: removed from workspace names. */
+export function signedInHandles(): string[] {
+  return knownHandles(localScrubContext());
+}
 
 /** The name a session's workspace is grouped and shown by, from its folder: the folder's name,
- *  `~` for the home folder, never the path or the user name. */
+ *  `~` for the home folder, never the path, the user name or a signed-in GitHub handle. */
 export function workspaceNameFromRoot(root: string, fallback = 'unknown'): string {
-  return workspaceFolderName(root, os.homedir()) || fallback;
+  return workspaceFolderName(root, os.homedir(), signedInHandles()) || fallback;
 }
 
 /* ---- Path safety ---- */

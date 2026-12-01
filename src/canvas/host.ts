@@ -17,6 +17,7 @@ import { fork } from 'child_process';
 import type { IncomingMessage, ServerResponse } from 'http';
 import { Analyzer } from '../core/analyzer';
 import { currentWorkspaceName } from '../core/display-path';
+import { signedInHandles } from '../core/parser-shared';
 import { findLogsDirs, parseAllLogsViaWorker, type LoadProgress, type ParseResult } from '../core/parser';
 import { getRpcHandler } from '../webview/panel-rpc';
 import { pickProgressTotals } from '../webview/panel-progress-throttle';
@@ -88,7 +89,7 @@ export function createCanvasHost(options: CanvasHostOptions): CanvasHost {
   let loadError: string | undefined;
   let started = false;
   // Sessions name a workspace opened on the home folder `~`; the Current filter matches that name.
-  const currentWorkspace = currentWorkspaceName(options.repoName ?? '', os.homedir());
+  const currentWorkspace = currentWorkspaceName(options.repoName ?? '', os.homedir(), signedInHandles());
   // The packaged canvas provider is not necessarily a Node executable.
   const forkNode: ForkFn = (file, args, opts) => fork(file, args, { ...opts, execPath: 'node', stdio: ['ignore', 2, 2, 'ipc'] });
 

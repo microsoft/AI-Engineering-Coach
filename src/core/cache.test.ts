@@ -186,15 +186,18 @@ describe('cache written by an earlier parser', () => {
     clearCache();
   });
 
-  it('re-parses a version 34 cache, whose Copilot CLI workspaces on Windows were named by their full path', async () => {
+  it.each([
+    { version: 34, workspaceName: 'C:\\Users\\dev\\work\\api', why: 'Copilot CLI workspaces on Windows were named by their full path' },
+    { version: 35, workspaceName: 'octo-dev-brave-otter', why: 'Copilot app worktrees kept the signed-in GitHub handle in their name' },
+  ])('re-parses a version $version cache, whose $why', async ({ version, workspaceName }) => {
     clearCache();
-    const cli = createSession({ sessionId: 'cli-win', workspaceId: 'ws1', workspaceName: 'C:\\Users\\dev\\work\\api', harness: 'GitHub Copilot CLI', requests: [] });
+    const cli = createSession({ sessionId: 'cli-win', workspaceId: 'ws1', workspaceName, harness: 'GitHub Copilot CLI', requests: [] });
     const result: ParseResult = { workspaces: new Map(), sessions: [makeSession(), cli], editLocIndex: new Map(), sessionSourceIndex: new Map() };
     await saveCacheData(result, { '/logs/ws1': { chatCount: 1, chatMaxMtime: 1, editCount: 0, editMaxMtime: 0 } });
     await flushCacheWrites();
     expect((await loadCacheData())?.result.sessions.length).toBe(2);
     const metaFile = path.join(getCacheDir(), 'meta.json');
-    fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf-8')) as object, version: 34 }));
+    fs.writeFileSync(metaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(metaFile, 'utf-8')) as object, version }));
     expect(await loadCacheData()).toBeNull();
     clearCache();
   });

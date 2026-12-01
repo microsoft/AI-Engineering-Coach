@@ -10,6 +10,7 @@ import { DateFilter, DailyActivity, WorkspaceBreakdown, WORK_TYPES, HarnessCompa
 import { toDateStr, classifyWorkType } from './helpers';
 import { AnalyzerBase } from './analyzer-base';
 import { workspaceDisplayLabels, workspaceRootKey } from './display-path';
+import { signedInHandles } from './parser-shared';
 
 /* ── Parser coverage field metadata ───────────────────────────────── */
 
@@ -250,7 +251,7 @@ export class DashboardAnalyzer extends AnalyzerBase {
       }
     }
     const top = rows.sort((a, b) => b.count - a.count).slice(0, 20);
-    const shown = workspaceDisplayLabels(top, os.homedir());
+    const shown = workspaceDisplayLabels(top, os.homedir(), signedInHandles());
     return { labels: shown.map(s => s.label), values: top.map(t => t.count), paths: shown.map(s => s.path) };
   }
 
