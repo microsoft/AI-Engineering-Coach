@@ -112,6 +112,11 @@ describe('fileDisplayPath across folders and machines', () => {
     expect(fileDisplayPath('vscode-remote://WSL%2BUbuntu/home/dev/repo/./src/../src/a.ts', 'vscode-remote://wsl+ubuntu/home/dev/repo', WIN_HOME)).toBe('src/a.ts');
   });
 
+  it('does not climb above a share, as Windows does not', () => {
+    expect(fileDisplayPath('../a.ts', '\\\\server\\share', WIN_HOME)).toBe('a.ts');
+    expect(fileDisplayPath('\\\\server\\share\\..\\..\\b.ts', undefined, WIN_HOME)).toBe('//server/share/b.ts');
+  });
+
   it('keeps the host of a file URI, so it matches its UNC workspace folder', () => {
     const root = '\\\\wsl.localhost\\Ubuntu\\home\\alice\\repo';
     expect(fileDisplayPath('file://wsl.localhost/Ubuntu/home/alice/repo/src/a.ts', root, WIN_HOME)).toBe('src/a.ts');

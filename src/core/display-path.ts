@@ -157,12 +157,13 @@ function normalizeFilePath(p: string): string {
 function resolveSegments(s: string): string {
   const lead = s.startsWith('//') ? '//' : s.startsWith('/') ? '/' : '';
   const absolute = lead !== '' || /^[A-Za-z]:/.test(s);
+  // `..` can't leave a drive (`C:`) or a share (`//server/share`).
+  const floor = lead === '//' ? 2 : /^[A-Za-z]:/.test(s) ? 1 : 0;
   const segments: string[] = [];
   for (const segment of s.slice(lead.length).split('/')) {
     if (segment === '' || segment === '.') continue;
     if (segment === '..') {
-      const last = segments.at(-1);
-      if (last !== undefined && last !== '..' && !/^[A-Za-z]:$/.test(last)) { segments.pop(); continue; }
+      if (segments.length > floor && segments.at(-1) !== '..') { segments.pop(); continue; }
       if (absolute) continue;
     }
     segments.push(segment);
