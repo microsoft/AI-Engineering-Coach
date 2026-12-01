@@ -202,10 +202,14 @@ function locateFile(entry: FileLabelInput): LocatedFile {
   return { key: caseKey(path), relative: relativeTo(path, root), path, root, workspace };
 }
 
-/** Another account's home in a WSL mount of a Windows drive (`/mnt/c/Users/alice`, also behind a WSL share or a remote
- *  URI) or on a share named `home` or `Users` (`//server/Users/alice`), which `hideOtherHomeAccount` doesn't cover. */
+/** Another account's home folder where `hideOtherHomeAccount` doesn't look: in a WSL mount of a Windows drive (`/mnt/c`,
+ *  also behind a WSL share or a remote URI), on a WSL path without its host (`/wsl.localhost/Ubuntu`), on a share named
+ *  `home` or `Users` (`//server`) and on a remote's Windows drive (`vscode-remote://box/c:`). */
+const OTHER_HOME_ELSEWHERE = /^((?:(?:[a-z][\w+.-]*:\/\/[^/]*|\/\/[^/]+\/[^/]+|\/wsl(?:\.localhost|\$)\/[^/]+)?\/mnt\/[a-z]|\/wsl(?:\.localhost|\$)\/[^/]+|\/\/[^/]+|[a-z][\w+.-]*:\/\/[^/]*\/[a-z]:)\/(?:home|Users)\/)[^/]+(?=\/|$)/i;
+
+/** `p` with the account of another home folder at one of those places as `…` (`/mnt/c/Users/…`). */
 function hideMountedHomeAccount(p: string): string {
-  return p.replace(/^((?:(?:[a-z][\w+.-]*:\/\/[^/]*|\/\/[^/]+\/[^/]+)?\/mnt\/[a-z]|\/\/[^/]+)\/(?:home|Users)\/)[^/]+(?=\/|$)/i, '$1…');
+  return p.replace(OTHER_HOME_ELSEWHERE, '$1…');
 }
 
 /** `p` with other accounts' home folder names and the account name as `…`; each replaces one whole segment. Home

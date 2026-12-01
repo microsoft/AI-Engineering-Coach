@@ -101,6 +101,12 @@ describe('fileDisplayPath across folders and machines', () => {
     expect(fileDisplayPath('vscode-remote://wsl+Ubuntu/mnt/c/Users/alice/notes.md', undefined, WIN_HOME)).toBe('vscode-remote://wsl+ubuntu/mnt/c/Users/…/notes.md');
   });
 
+  it('hides other accounts on a remote Windows drive and on a WSL path without its host', () => {
+    expect(fileDisplayPath('vscode-remote://ssh-remote+box/c:/Users/alice/a.ts', undefined, WIN_HOME)).toBe('vscode-remote://ssh-remote+box/c:/Users/…/a.ts');
+    expect(fileDisplayPath('/wsl.localhost/Ubuntu/home/alice/a.ts', undefined, WIN_HOME)).toBe('/wsl.localhost/Ubuntu/home/…/a.ts');
+    expect(fileDisplayPath('file:///wsl$/Ubuntu/mnt/c/Users/alice/a.ts', undefined, WIN_HOME)).toBe('/wsl$/Ubuntu/mnt/c/Users/…/a.ts');
+  });
+
   it('hides other accounts when the local account is named home', () => {
     // The account name hides the home folder too.
     expect(fileDisplayPath('/home/alice/project/a.ts', undefined, '/home/home')).toBe('/…/…/project/a.ts');
