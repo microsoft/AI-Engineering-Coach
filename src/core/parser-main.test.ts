@@ -270,7 +270,7 @@ describe('parseAllLogsAsyncDetailed', () => {
     await parseAllLogsAsyncDetailed(['/logs']);
 
     expect(loadCacheData).not.toHaveBeenCalled();
-    expect(scanVsCodeDirs).toHaveBeenCalledWith([]);
+    expect(scanVsCodeDirs).not.toHaveBeenCalled();
     expect(processWorkspaceEntryAsync).not.toHaveBeenCalled();
     expect(setMemoryCache).not.toHaveBeenCalled();
   });
@@ -334,7 +334,7 @@ describe('parseAllLogsAsyncDetailed', () => {
     expect(parsed.result.editLocIndex.get('claude-host-empty')).toEqual(new Map());
   });
 
-  it('refreshes Copilot CLI/App and Xcode sessions on memory-cache hits', async () => {
+  it('keeps unchanged Copilot CLI/App sessions and refreshes Xcode sessions on memory-cache hits', async () => {
     const cliDir = path.join('/Users/test', '.copilot', 'session-state');
     const cachedResult = makeResult();
     const oldCliRequest = createRequest({
@@ -356,25 +356,15 @@ describe('parseAllLogsAsyncDetailed', () => {
       new Map([['src/app.ts', { added: 10, removed: 0 }]]),
     );
     vi.mocked(getMemoryCache).mockReturnValue({ result: cachedResult, dirMetas: {} });
-    vi.mocked(scanVsCodeDirs).mockReturnValue({
-      entries: [{ logsDir: cliDir, dirEntries: [dirEntry('fresh-cli')] }],
-      totalDirs: 1,
-    });
     vi.mocked(parseXcodeDatabasesAsync).mockResolvedValue([
       makeSession({ sessionId: 'fresh-xcode', harness: 'Xcode' }),
     ]);
 
     const parsed = await parseAllLogsAsyncDetailed([cliDir, XCODE_DIR]);
 
-    expect(parsed.result.sessions.map(session => session.sessionId)).toEqual(['fresh-xcode']);
-    expect(parsed.result.editLocIndex.has('old-cli-request')).toBe(false);
-    expect(processWorkspaceEntryAsync).toHaveBeenCalledWith(
-      cliDir,
-      'fresh-cli',
-      'VS Code',
-      expect.any(Object),
-      undefined, // no progress listener, so no in-session reporter
-    );
+    expect(parsed.result.sessions.map(session => session.sessionId).sort()).toEqual(['fresh-xcode', 'old-cli']);
+    expect(parsed.result.editLocIndex.has('old-cli-request')).toBe(true);
+    expect(processWorkspaceEntryAsync).not.toHaveBeenCalled();
     expect(parseXcodeDatabasesAsync).toHaveBeenCalledWith(XCODE_DIR, parsed.result.editLocIndex, parsed.result.sessionSourceIndex);
   });
 
