@@ -220,8 +220,8 @@ describe('signed-in GitHub handles', () => {
   const home = '/home/dev';
   const handles = ['octo-dev'];
 
-  it('removes a handle at the start of a folder name, as the Copilot app names worktrees, and hides a folder named just the handle', () => {
-    expect(workspaceFolderName('/repos/worktrees/api/octo-dev-brave-otter', home, handles)).toBe('brave-otter');
+  it('removes a handle at the start of a folder name, as the Copilot app names a worktree, and hides a folder named just the handle', () => {
+    expect(workspaceFolderName('/repos/checkouts/api/octo-dev-brave-otter', home, handles)).toBe('brave-otter');
     expect(workspaceFolderName('/repos/Octo-Dev_api', home, handles)).toBe('api');
     expect(workspaceFolderName('/repos/octo-dev', home, handles)).toBe('…');
     expect(workspaceFolderName('/repos/octo-devtools', home, handles)).toBe('octo-devtools');
@@ -230,12 +230,12 @@ describe('signed-in GitHub handles', () => {
 
   it('removes it from labels, hover paths and the Current filter name', () => {
     const shown = workspaceDisplayLabels([
-      { name: 'octo-dev-brave-otter', root: '/home/dev/worktrees/octo-dev/octo-dev-brave-otter' },
+      { name: 'octo-dev-brave-otter', root: '/home/dev/checkouts/octo-dev/octo-dev-brave-otter' },
       { name: 'api', root: '/srv/a/api' },
       { name: 'api', root: '/srv/octo-dev-b/api' },
     ], home, handles);
     expect(shown).toEqual([
-      { label: 'brave-otter', path: '~/worktrees/…/brave-otter' },
+      { label: 'brave-otter', path: '~/checkouts/…/brave-otter' },
       { label: 'a/api', path: '/srv/a/api' },
       { label: 'b/api', path: '/srv/b/api' },
     ]);

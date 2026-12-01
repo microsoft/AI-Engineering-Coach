@@ -307,7 +307,9 @@ describe('parseCLIWorkspaceName', () => {
   it('returns unknown for missing file', () => {
     expect(parseCLIWorkspaceName('/nonexistent/workspace.yaml')).toBe('unknown');
   });
+});
 
+describe('parseCLIWorkspaceName on Windows, home and Copilot app folders', () => {
   it('names a Windows cwd, including the long-path form the Copilot app logs, by its folder', () => {
     const dir = makeTempDir();
     const wsYaml = path.join(dir, 'workspace.yaml');
@@ -336,7 +338,7 @@ describe('parseCLIWorkspaceName', () => {
     fs.mkdirSync(path.join(home, '.copilot'));
     fs.writeFileSync(path.join(home, '.copilot', 'config.json'), JSON.stringify({ lastLoggedInUser: { login: 'octo-dev' } }));
     const wsYaml = path.join(makeTempDir(), 'workspace.yaml');
-    fs.writeFileSync(wsYaml, 'cwd: /repos/worktrees/shop/octo-dev-brave-otter\n');
+    fs.writeFileSync(wsYaml, 'cwd: /repos/checkouts/shop/octo-dev-brave-otter\n');
     process.env.HOME = home;
     try {
       expect(parseCLIWorkspaceName(wsYaml)).toBe('brave-otter');

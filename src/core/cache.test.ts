@@ -185,15 +185,17 @@ describe('cache written by an earlier parser', () => {
     expect(await loadCacheData()).toBeNull();
     clearCache();
   });
+});
 
+describe('cache written before workspace names were shortened', () => {
   it.each([
-    { version: 34, workspaceName: 'C:\\Users\\dev\\work\\api', why: 'Copilot CLI workspaces on Windows were named by their full path' },
-    { version: 35, workspaceName: 'octo-dev-brave-otter', why: 'Copilot app worktrees kept the signed-in GitHub handle in their name' },
+    { version: 34, workspaceName: 'C:\\Users\\dev\\work\\api', why: 'Windows Copilot CLI workspaces were named by path' },
+    { version: 35, workspaceName: 'octo-dev-brave-otter', why: 'Copilot app worktree names kept the GitHub handle' },
   ])('re-parses a version $version cache, whose $why', async ({ version, workspaceName }) => {
-    clearCache();
     const cli = createSession({ sessionId: 'cli-win', workspaceId: 'ws1', workspaceName, harness: 'GitHub Copilot CLI', requests: [] });
-    const result: ParseResult = { workspaces: new Map(), sessions: [makeSession(), cli], editLocIndex: new Map(), sessionSourceIndex: new Map() };
-    await saveCacheData(result, { '/logs/ws1': { chatCount: 1, chatMaxMtime: 1, editCount: 0, editMaxMtime: 0 } });
+    clearCache();
+    await saveCacheData({ workspaces: new Map(), sessions: [makeSession(), cli], editLocIndex: new Map(), sessionSourceIndex: new Map() },
+      { '/logs/ws1': { chatCount: 1, chatMaxMtime: 1, editCount: 0, editMaxMtime: 0 } });
     await flushCacheWrites();
     expect((await loadCacheData())?.result.sessions.length).toBe(2);
     const metaFile = path.join(getCacheDir(), 'meta.json');
