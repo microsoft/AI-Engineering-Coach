@@ -208,6 +208,8 @@ export function recordLoadingProgress(msg: LoadingProgress, now = Date.now()): v
       s.rate.add(now);
       s.logVersion++;
     }
+  } else if (msg.phase === 2 && msg.detail) {
+    s.item = undefined;
   }
   const eta = s.phase >= 0 ? s.eta.update(s.phase, s.pct, now) : undefined;
   s.etaSeconds = eta;

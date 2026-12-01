@@ -31,11 +31,27 @@ describe('native Compromise questions', () => {
     'How are you today?', 'Do not change the cache.', 'The cache did not fail.',
     'The build failed yesterday.', 'Not bad.', 'Yes please', '/code-review',
     'Could you excise the redundant declaration?', 'pls explain this',
+    // Each rule of isQuestion() for a sentence without a question mark.
+    'Why does it fail..', 'Why, then, does it fail', 'Should we ship it or not', 'Do the tests pass',
+    'Have you run the tests', 'Is the cache still warm', 'The parser, does it stay fast', 'Is it good',
   ])('uses the library result without intent overrides: %s', text => {
     const doc = nlp(text);
     const features = analyzed(text).features;
     expect(features.question.count).toBe(Number(doc.sentences().isQuestion().found));
     expect(Object.keys(features)).toEqual(['question']);
+  });
+
+  it.each([
+    'Fix a-b—c now. Why does it fail - and how?',
+    'Why does it fail :) Is it the cache?',
+    'Run it -\nWhy is it slow —',
+    'Line one\nwhy is it slow\n\nIs it the cache? ok.',
+    'Fix it. Why does it fail?! Is it the cache... Can you check',
+  ])('splits sentences as the library tokenizer does: %s', text => {
+    const lines: string[] = [];
+    nlp.tokenize(text).sentences().forEach(sentence => { lines.push(...sentence.text().split(/\n+/).map(s => s.trim()).filter(Boolean)); });
+    const questions = lines.filter(line => nlp(line).sentences().isQuestion().found);
+    expect(analyzed(text).features.question).toEqual({ count: questions.length, excerpts: questions.slice(0, 3) });
   });
 
   it('does not equate question form with learning or treat directives as questions', () => {
@@ -181,6 +197,20 @@ describe('curiosity persistence', () => {
       });
     });
 
+    it('skips NLP only for text that cannot be a question', async () => {
+      const detect = await coldDetector();
+      vi.mocked(nlp).mockClear();
+      expect(detect('Fix the build. Then run the tests.')).toEqual({
+        kind: 'analyzed', features: { question: { count: 0, excerpts: [] } }, repeatedQuestions: [],
+      });
+      expect(vi.mocked(nlp)).not.toHaveBeenCalled();
+      for (const text of ['W.H.Y. the build fails', 'Dont know if the build passes', 'Fix the d-o build']) {
+        vi.mocked(nlp).mockClear();
+        detect(text);
+        expect(vi.mocked(nlp)).toHaveBeenCalled();
+      }
+    });
+
     it('evicts old entries when the sentence-count limit is reached', async () => {
       const detect = await coldDetector();
       const text = 'Why does the oldest cache entry expire?';
@@ -195,7 +225,7 @@ describe('curiosity persistence', () => {
       const detect = await coldDetector();
       const text = 'Why does the oldest cache entry expire?';
       const expected = detect(text);
-      for (let index = 0; index < 32; index++) detect('x'.repeat(31_950) + index);
+      for (let index = 0; index < 32; index++) detect(`${'x'.repeat(31_950)}${index}?`);
       vi.mocked(nlp).mockClear();
       expect(detect(text)).toEqual(expected);
       expect(vi.mocked(nlp)).toHaveBeenCalledTimes(1);

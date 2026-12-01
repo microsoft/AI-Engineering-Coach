@@ -112,6 +112,10 @@ Heavy lifting happens off the extension host thread:
   Its host kills it as soon as it posts `done`, so it first awaits `flushCacheWrites()`. Every parse
   path returns the canonical order of [`src/core/parse-order.ts`](src/core/parse-order.ts), so cached
   and cold loads give identical results.
+- [`src/core/parse-shard.ts`](src/core/parse-shard.ts) — the parse worker forks itself into shard
+  processes for a cold parse. Shards journal their map writes (`src/core/parse-journal.ts`), and
+  the worker applies the results in the serial order. `AEC_PARSE_SHARDS=0` parses serially. The
+  default shard count depends on the CPU cores and on the available memory.
 - [`src/core/warm-up-worker.ts`](src/core/warm-up-worker.ts) — `sessions` → `antiPatterns` + `configHealth`.
 - [`src/core/cache-write-worker.ts`](src/core/cache-write-worker.ts) — persists the cache payload
   crash-safely (temp file + rename, data file before meta; see `src/core/cache-write.ts`).

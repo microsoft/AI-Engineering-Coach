@@ -15,6 +15,7 @@ import { findCodexDirs, parseCodexSessions } from './parser-codex';
 import { findOpenCodeDirs, parseOpenCodeSessions } from './parser-opencode';
 import { EditLocIndex } from './edit-loc-diff';
 import type { SessionSource } from './cache';
+import { setIfAbsent } from './parse-journal';
 
 type WorkspaceMap = Map<string, Workspace>;
 
@@ -25,8 +26,12 @@ interface HarnessCollectionContext {
   sessionSourceIndex?: Map<string, SessionSource>;
 }
 
+/** External harness names, in the order the parse collects them. A literal list, so that
+ *  bundles which do not parse external harnesses can drop the collectors. */
+export const EXTERNAL_HARNESS_NAMES = ['Claude Code', 'Codex CLI', 'OpenCode'] as const;
+export type ExternalHarnessName = typeof EXTERNAL_HARNESS_NAMES[number];
+
 interface ExternalHarnessCollector {
-  name: string;
   collectSync(ctx: HarnessCollectionContext): void;
   collectAsync?(ctx: HarnessCollectionContext, reportDetail?: (detail: string) => void): Promise<void>;
 }
@@ -35,13 +40,12 @@ function addSession(workspaces: WorkspaceMap, sessions: Session[], session: Sess
   sessions.push(session);
   if (!workspaces.has(session.workspaceId)) {
     const sessionRootPath = session.workspaceRootPath && fs.existsSync(session.workspaceRootPath) ? session.workspaceRootPath : rootPath;
-    workspaces.set(session.workspaceId, { id: session.workspaceId, name: session.workspaceName, path: sessionRootPath });
+    setIfAbsent(workspaces, session.workspaceId, { id: session.workspaceId, name: session.workspaceName, path: sessionRootPath });
   }
 }
 
-const EXTERNAL_HARNESSES: ExternalHarnessCollector[] = [
-  {
-    name: 'Claude Code',
+const EXTERNAL_HARNESSES: Record<ExternalHarnessName, ExternalHarnessCollector> = {
+  'Claude Code': {
     collectSync(ctx) {
       for (const claudeDir of findClaudeDirs()) {
         for (const { sessions } of parseClaudeSessions(claudeDir, ctx.editLocIndex, ctx.sessionSourceIndex)) {
@@ -64,23 +68,28 @@ const EXTERNAL_HARNESSES: ExternalHarnessCollector[] = [
       }
     },
   },
-  {
-    name: 'Codex CLI',
+  'Codex CLI': {
     collectSync(ctx) {
       for (const codexDir of findCodexDirs()) {
         for (const session of parseCodexSessions(codexDir, ctx.editLocIndex, ctx.sessionSourceIndex)) addSession(ctx.workspaces, ctx.sessions, session, codexDir);
       }
     },
   },
-  {
-    name: 'OpenCode',
+  'OpenCode': {
     collectSync(ctx) {
       for (const ocDir of findOpenCodeDirs()) {
         for (const session of parseOpenCodeSessions(ocDir, ctx.editLocIndex, ctx.sessionSourceIndex)) addSession(ctx.workspaces, ctx.sessions, session, ocDir);
       }
     },
   },
-];
+};
+
+/** Collects one external harness the same way `collectExternalHarnessesAsync` does. */
+export async function collectExternalHarness(name: ExternalHarnessName, ctx: HarnessCollectionContext): Promise<void> {
+  const harness = EXTERNAL_HARNESSES[name];
+  if (harness.collectAsync) await harness.collectAsync(ctx);
+  else harness.collectSync(ctx);
+}
 
 export interface ExternalHarnessProgressHandlers {
   onHarnessStart?: (name: string, index: number, total: number, sessionCount: number) => void;
@@ -110,8 +119,8 @@ export function collectExternalHarnessesSync(
 ): void {
   clearExternalSources(sessionSourceIndex);
   const ctx: HarnessCollectionContext = { workspaces, sessions, editLocIndex, sessionSourceIndex };
-  for (const harness of EXTERNAL_HARNESSES) {
-    harness.collectSync(ctx);
+  for (const name of EXTERNAL_HARNESS_NAMES) {
+    EXTERNAL_HARNESSES[name].collectSync(ctx);
   }
 }
 
@@ -125,7 +134,7 @@ export const EXTERNAL_HARNESS_SET = new Set<string>([
   'OpenCode',
 ]);
 
-function clearExternalSources(index?: Map<string, SessionSource>): void {
+export function clearExternalSources(index?: Map<string, SessionSource>): void {
   if (!index) return;
   for (const [id, source] of index) {
     if (EXTERNAL_HARNESS_SET.has(source.harness)) index.delete(id);
@@ -141,21 +150,22 @@ export async function collectExternalHarnessesAsync(
 ): Promise<void> {
   clearExternalSources(sessionSourceIndex);
   const ctx: HarnessCollectionContext = { workspaces, sessions, editLocIndex, sessionSourceIndex };
-  const total = EXTERNAL_HARNESSES.length;
+  const total = EXTERNAL_HARNESS_NAMES.length;
 
-  for (let index = 0; index < EXTERNAL_HARNESSES.length; index++) {
-    const harness = EXTERNAL_HARNESSES[index];
-    handlers.onHarnessStart?.(harness.name, index, total, sessions.length);
+  for (let index = 0; index < total; index++) {
+    const name = EXTERNAL_HARNESS_NAMES[index];
+    const harness = EXTERNAL_HARNESSES[name];
+    handlers.onHarnessStart?.(name, index, total, sessions.length);
     if (handlers.yieldToLoop) await handlers.yieldToLoop();
 
     try {
       if (harness.collectAsync) {
-        await harness.collectAsync(ctx, (detail) => handlers.onHarnessDetail?.(harness.name, detail, sessions.length));
+        await harness.collectAsync(ctx, (detail) => handlers.onHarnessDetail?.(name, detail, sessions.length));
       } else {
         harness.collectSync(ctx);
       }
     } catch (error) {
-      handlers.onHarnessError?.(harness.name, error);
+      handlers.onHarnessError?.(name, error);
     }
 
     if (handlers.yieldToLoop) await handlers.yieldToLoop();

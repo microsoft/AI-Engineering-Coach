@@ -22,7 +22,9 @@ vi.mock('./parser-xcode', () => ({
   parseXcodeDatabasesAsync: vi.fn(() => Promise.resolve([])),
 }));
 
-vi.mock('./parser-harnesses', () => ({
+vi.mock('./parser-harnesses', async importOriginal => ({
+  ...await importOriginal<typeof import('./parser-harnesses')>(),
+  collectExternalHarness: vi.fn(),
   collectExternalHarnessesSync: vi.fn(),
   collectExternalHarnessesAsync: vi.fn(() => Promise.resolve()),
   EXTERNAL_HARNESS_SET: new Set(['Claude', 'Codex', 'OpenCode']),
@@ -41,7 +43,9 @@ vi.mock('./cache', () => ({
 
 import type { ParseResult } from './parser';
 import type { Session } from './types';
-import { parseAllLogsAsyncDetailed } from './parser';
+import { parseAllLogsAsyncDetailed, setColdParseRunner } from './parser';
+import { runShardItemsInProcess } from './parse-shard';
+import { collectExternalHarness } from './parser-harnesses';
 import { findStaleDirs, loadCacheData } from './cache';
 import { processWorkspaceEntryAsync, scanVsCodeDirs } from './parser-vscode';
 
@@ -89,6 +93,35 @@ function expectForwardOnly(progress: ProgressUpdate[]): void {
     expect(progress[i].pct, `pct at update ${i}: ${progress[i].detail}`).toBeGreaterThanOrEqual(progress[i - 1].pct);
   }
 }
+
+it.each([0, 1])('shows pending harnesses during a sharded parse with %i workspaces', async count => {
+  const progress: ProgressUpdate[] = [];
+  vi.mocked(scanVsCodeDirs).mockReturnValue({
+    entries: [{ logsDir: '/logs/vscode', dirEntries: count ? [dirEntry('ws-1')] : [] }], totalDirs: count,
+  });
+  vi.mocked(collectExternalHarness).mockImplementation(async (name, ctx) => {
+    ctx.sessions.push(makeSession({ sessionId: name }));
+  });
+  setColdParseRunner(async (items, onResult) => {
+    expect(progress.at(-1)?.detail).toContain('Claude Code');
+    const claude = items.filter(item => item.kind === 'harness' && item.name === 'Claude Code');
+    await runShardItemsInProcess(items.filter(item => !claude.includes(item)).reverse(), onResult);
+    // Already visible while Claude is still outstanding, not synthesized during ordered replay.
+    expect(progress.at(-1)?.detail).toMatch(/Waiting for Claude Code$/);
+    expect(progress.at(-1)?.sessions).toBe(2);
+    await runShardItemsInProcess(claude, onResult);
+    expect(progress.at(-1)?.detail).toContain('Scanned Claude Code');
+  });
+  try {
+    const xcode = path.join(os.homedir(), '.config', 'github-copilot', 'xcode');
+    await parseAllLogsAsyncDetailed(['/logs/vscode', xcode], update => progress.push(update));
+  } finally {
+    setColdParseRunner(undefined);
+  }
+  expectForwardOnly(progress);
+  expect(progress.find(update => update.detail === 'Xcode')?.sessions).toBe(3);
+  expect(progress.filter(update => update.workspaceDone)).toHaveLength(count);
+});
 
 it('reports a cached load in phase order, with the CLI re-read as countable progress', async () => {
   const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
