@@ -15,6 +15,13 @@ import {
   type InstalledBuild,
 } from '../fixtures';
 
+/** Fails when a shown string holds the home folder, in either separator style or as a URI path. */
+function assertNoHomePath(shown: string[], home: string): void {
+  const normalized = (s: string) => decodeURIComponent(s).replaceAll('\\', '/').toLowerCase();
+  const leaks = shown.filter(s => normalized(s).includes(normalized(home)));
+  assert.deepEqual(leaks, [], 'File lists should not show the home folder');
+}
+
 describe('Packaged VSIX with synthetic sessions', () => {
   const dashboard = new Dashboard();
   const { root, timestamp } = scenarioContext();
@@ -92,8 +99,22 @@ describe('Packaged VSIX with synthetic sessions', () => {
     for (const project of PROJECT_NAMES) await dashboard.waitForText('#tabProjects .proj-name', project, true);
     await dashboard.waitForText('#tabProjects .proj-requests', '21 prompts', true);
     await dashboard.waitForText('#tabProjects .proj-loc', '105 LoC', true);
+    // Hot files are relative to each workspace folder.
+    await dashboard.waitForText('#tabProjects .proj-top-files', `src/${PROJECT_NAMES[0]}-day-`);
+    assertNoHomePath(await dashboard.shownStrings('#tabProjects'), fixturePaths(root).home);
     await dashboard.expectHealthy();
     await dashboard.snapshot('05-patterns-projects', 'Patterns: TypeScript, Python and Go project summaries');
+  });
+
+  it('lists referenced files relative to their workspace, never by the home folder', async () => {
+    await dashboard.click('#sidebar [data-page="config-health"]');
+    await dashboard.click('[data-tab="config-quality"]');
+    await dashboard.click('.ctx-provision-row');
+    await dashboard.waitForText('#ctxProvisionDetailPanel', 'Top Referenced Files');
+    await dashboard.waitForText('#ctxProvisionDetailPanel', `src/${PROJECT_NAMES[0]}-day-`);
+    assertNoHomePath(await dashboard.shownStrings('#ctxProvisionDetailPanel'), fixturePaths(root).home);
+    await dashboard.expectHealthy();
+    await dashboard.snapshot('05-context-files', 'Context Health: top referenced files, relative to each synthetic project');
   });
 
   it('reloads changed files without retaining stale results or duplicating sessions', async () => {

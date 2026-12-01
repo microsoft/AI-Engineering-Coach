@@ -1007,7 +1007,8 @@ function getMockData(method, params) {
       turnBasis: { humanTurns: 2841, automatedTurns: 1203, automatedByKind: { agent: 899, relayed: 180, autopilot: 94, system: 30 } }
     }),
 
-    getProjectOverview: () => ({
+    // e2e: window.mockProjectOverview replaces the overview (for example one the real analyzer built).
+    getProjectOverview: () => window.mockProjectOverview ?? ({
       projects: [
         { workspaceName: 'my-api', workspaceId: 'ws-1', totalRequests: 980, estimatedHours: 42.5, languages: ['typescript', 'json'], timePattern: 'mostly weekdays, mornings', topFiles: ['src/server.ts', 'src/routes.ts'], estimatedLoc: 12400, gitPath: '/home/user/my-api' },
         { workspaceName: 'frontend-app', workspaceId: 'ws-2', totalRequests: 720, estimatedHours: 31.2, languages: ['typescript', 'css'], timePattern: 'weekends + weekdays', topFiles: ['src/App.tsx'], estimatedLoc: 8300, gitPath: '/home/user/frontend-app' },
@@ -1030,7 +1031,8 @@ function getMockData(method, params) {
         { workspaceId: 'ws-1', workspaceName: 'my-api', rootPath: '/home/user/my-api', harness: 'Local Agent', configFiles: [], hasInstructions: true, hasPrompts: false, hasAgents: false, hasSkills: false, hasHooks: false, progressiveDisclosureScore: 60, instructionQualityScore: 70, hookCoverage: null, suggestions: [], sessionCount: 45, requestCount: 980 },
         { workspaceId: 'ws-2', workspaceName: 'frontend-app', rootPath: '/home/user/frontend-app', harness: 'Local Agent', configFiles: [], hasInstructions: true, hasPrompts: true, hasAgents: false, hasSkills: false, hasHooks: false, progressiveDisclosureScore: 75, instructionQualityScore: 80, hookCoverage: null, suggestions: [], sessionCount: 32, requestCount: 720 }
       ],
-      contextProvisionByHarness: {},
+      // e2e: window.mockContextProvision sets the per-harness context provision (for example the real analyzer's).
+      contextProvisionByHarness: window.mockContextProvision ?? {},
       suggestions: ['Add a .github/copilot-instructions.md to data-pipeline'],
       contextAntiPatterns: []
     }),

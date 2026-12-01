@@ -8,6 +8,7 @@
 import { fork } from 'child_process';
 import * as vscode from 'vscode';
 import { Analyzer } from '../core/analyzer';
+import { workspaceRootsOf } from '../core/analyzer-base';
 import { saveSidebarStats } from '../core/cache';
 import { clearCache, findLogsDirs, parseAllLogsViaWorker, ParseResult, type LoadProgress } from '../core/parser';
 import { hasExternalHarnessSources } from '../core/parser-harnesses';
@@ -275,7 +276,8 @@ export class DashboardPanel {
       if (this.disposed) return;
 
       const tAnalyzer = Date.now();
-      this.analyzer = new Analyzer(this.parseResult.sessions, this.parseResult.editLocIndex, this.parseResult.workspaces);
+      this.analyzer = new Analyzer(this.parseResult.sessions, this.parseResult.editLocIndex, this.parseResult.workspaces,
+        workspaceRootsOf(this.parseResult.sessionSourceIndex));
       const analyzerMs = Date.now() - tAnalyzer;
       runtimeDebug('panel', 'analyzer-built', `elapsedMs=${Date.now() - t0}`);
 

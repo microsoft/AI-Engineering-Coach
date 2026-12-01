@@ -9,6 +9,18 @@ import { Session, SessionRequest, DateFilter, TurnBasis } from './types';
 import { EditLocIndex } from './edit-loc-diff';
 import { toDateStr } from './helpers';
 import { splitHumanTurns } from './human-turns';
+import type { FileLabelInput } from './display-path';
+
+/** Session ID → workspace folder, for sessions whose folder only the parse result's source index holds (editor
+ *  chats keep it there, not on the session). */
+export type WorkspaceRoots = ReadonlyMap<string, string>;
+
+/** The workspace folder of each session a parse result's source index names one for. */
+export function workspaceRootsOf(sources: ReadonlyMap<string, { workspaceRootPath?: string }>): Map<string, string> {
+  const roots = new Map<string, string>();
+  for (const [sessionId, source] of sources) if (source.workspaceRootPath) roots.set(sessionId, source.workspaceRootPath);
+  return roots;
+}
 
 /** Total LoC for a request: exact edit lines when available, otherwise code-block lines. */
 export function getRequestLoc(request: SessionRequest, editLocIndex: EditLocIndex): number {
@@ -23,10 +35,12 @@ export class AnalyzerBase {
   protected readonly sessions: Session[];
   protected readonly editLocIndex: EditLocIndex;
   protected readonly requestSessionMap: Map<SessionRequest, Session>;
+  protected readonly workspaceRoots: WorkspaceRoots;
 
-  constructor(sessions: Session[], editLocIndex: EditLocIndex, sharedMap?: Map<SessionRequest, Session>) {
+  constructor(sessions: Session[], editLocIndex: EditLocIndex, sharedMap?: Map<SessionRequest, Session>, workspaceRoots: WorkspaceRoots = new Map()) {
     this.sessions = sessions;
     this.editLocIndex = editLocIndex;
+    this.workspaceRoots = workspaceRoots;
     if (sharedMap) {
       this.requestSessionMap = sharedMap;
     } else {
@@ -42,6 +56,15 @@ export class AnalyzerBase {
       }
     }
     return map;
+  }
+
+  /** Each file `files` lists for `reqs`, with its session's workspace folder and name, for `rankFiles`. */
+  protected *fileOccurrences(reqs: Iterable<SessionRequest>, files: (r: SessionRequest) => readonly string[]): Generator<FileLabelInput> {
+    for (const r of reqs) {
+      const session = this.requestSessionMap.get(r);
+      const root = session ? session.workspaceRootPath ?? this.workspaceRoots.get(session.sessionId) : undefined;
+      for (const file of files(r)) yield { file, root, workspace: session?.workspaceName };
+    }
   }
 
   protected matchesWorkspaceFilter(session: Session, workspaceId?: string): boolean {

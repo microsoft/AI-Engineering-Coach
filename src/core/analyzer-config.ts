@@ -7,6 +7,7 @@
    scores progressive disclosure, instruction quality, and hook coverage */
 
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { EditLocIndex } from './edit-loc-diff';
 import {
@@ -16,7 +17,8 @@ import {
   AgenticReadinessScore, AgenticReadinessSignal,
 } from './types';
 import { toDateStr } from './helpers';
-import { AnalyzerBase } from './analyzer-base';
+import { AnalyzerBase, type WorkspaceRoots } from './analyzer-base';
+import { rankFiles } from './display-path';
 import {
   resolveWorkspaceRoot,
   scanConfigFiles,
@@ -33,8 +35,11 @@ import {
 export class ConfigAnalyzer extends AnalyzerBase {
   private workspaces: Map<string, Workspace>;
 
-  constructor(sessions: Session[], editLocIndex: EditLocIndex, workspaces: Map<string, Workspace>, sharedMap?: Map<import('./types').SessionRequest, Session>) {
-    super(sessions, editLocIndex, sharedMap);
+  constructor(
+    sessions: Session[], editLocIndex: EditLocIndex, workspaces: Map<string, Workspace>,
+    shared: { sharedMap?: Map<import('./types').SessionRequest, Session>; workspaceRoots?: WorkspaceRoots } = {},
+  ) {
+    super(sessions, editLocIndex, shared.sharedMap, shared.workspaceRoots);
     this.workspaces = workspaces;
   }
 
@@ -395,10 +400,9 @@ export class ConfigAnalyzer extends AnalyzerBase {
       for (const r of hReqs) for (const t of r.toolsUsed) { toolCounts.set(t, (toolCounts.get(t) ?? 0) + 1); }
       const topTools = [...toolCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([tool, count]) => ({ tool, count }));
 
-      // Top referenced files
-      const fileCounts = new Map<string, number>();
-      for (const r of hReqs) for (const rf of r.referencedFiles) { fileCounts.set(rf, (fileCounts.get(rf) ?? 0) + 1); }
-      const topReferencedFiles = [...fileCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([file, count]) => ({ file, count }));
+      // Top referenced files, relative to their workspace folder (see `rankFiles`)
+      const topReferencedFiles = rankFiles(this.fileOccurrences(hReqs, r => r.referencedFiles), 5, os.homedir())
+        .map(({ label, count }) => ({ file: label, count }));
 
       result[harness] = {
         harness,

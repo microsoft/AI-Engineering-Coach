@@ -311,6 +311,21 @@ export class Dashboard {
     await this.waitForText('#content h1', heading, true);
   }
 
+  /** The text and the title, data-tip and aria-label values inside `selector`, for privacy checks. */
+  async shownStrings(selector: string): Promise<string[]> {
+    const element = await this.webview.findWebElement(By.css(selector));
+    return VSBrowser.instance.driver.executeScript((root: HTMLElement) => {
+      const shown = [root.textContent ?? ''];
+      for (const node of [root, ...root.querySelectorAll('*')]) {
+        for (const attribute of ['title', 'data-tip', 'aria-label']) {
+          const value = node.getAttribute(attribute);
+          if (value) shown.push(value);
+        }
+      }
+      return shown;
+    }, element);
+  }
+
   async expectHealthy(): Promise<void> {
     const problems = await this.webview.findWebElements(By.css('.error-boundary, .error, .loading-screen, .loading-spinner'));
     for (const problem of problems) {

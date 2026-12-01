@@ -32,7 +32,7 @@ import { ImageAnalyzer, ImageGalleryData } from './analyzer-images';
 import { CuriosityAnalyzer } from './analyzer-curiosity';
 import type { CuriosityData, CuriosityFilter } from './types/curiosity-types';
 import { curiosityPatternContribution } from './curiosity-patterns';
-import { AnalyzerBase } from './analyzer-base';
+import { AnalyzerBase, type WorkspaceRoots } from './analyzer-base';
 import { EditLoc, EditLocIndex } from './edit-loc-diff';
 import { errorCore, infoCore, warnCore } from './log';
 import type { ForkFn } from './parser-worker-host';
@@ -56,10 +56,13 @@ export class Analyzer {
   private readonly sessions: Session[];
   private readonly editLocIndex: EditLocIndex;
   private readonly workspaces: Map<string, Workspace>;
+  private readonly workspaceRoots: Map<string, string>;
   private readonly requestSessionMap: Map<SessionRequest, Session>;
   private cache = new Map<string, unknown>();
 
-  constructor(input: Session[], editLocIndex?: EditLocIndex, workspaces?: Map<string, Workspace>) {
+  /** `workspaceRoots`: each editor chat's workspace folder, from `workspaceRootsOf` the parse result's source index, so
+   *  file lists can show paths relative to it. */
+  constructor(input: Session[], editLocIndex?: EditLocIndex, workspaces?: Map<string, Workspace>, workspaceRoots?: WorkspaceRoots) {
     // Each turn is counted once, everywhere: a fork's copied history belongs to its source.
     const all = withInheritedTurnsRemoved(input);
     // A session with no turn of its own only holds your answers to stops (Copilot permission-only sessions): only the
@@ -69,15 +72,16 @@ export class Analyzer {
     this.sessions = sessions;
     this.editLocIndex = elIdx;
     this.workspaces = workspaces ?? new Map<string, Workspace>();
+    this.workspaceRoots = new Map(workspaceRoots);
     const sharedMap = AnalyzerBase.buildRequestSessionMap(sessions);
     this.requestSessionMap = sharedMap;
     this.dashboard = new DashboardAnalyzer(sessions, elIdx, sharedMap);
     this.production = new ProductionAnalyzer(sessions, elIdx, sharedMap);
     this.consumption = new ConsumptionAnalyzer(sessions, elIdx, sharedMap);
     this.timeline = new TimelineAnalyzer(sessions, elIdx, sharedMap, all);
-    this.patterns = new PatternsAnalyzer(sessions, elIdx, sharedMap);
+    this.patterns = new PatternsAnalyzer(sessions, elIdx, sharedMap, this.workspaceRoots);
     this.workflows = new WorkflowAnalyzer(sessions, elIdx, sharedMap);
-    this.config = new ConfigAnalyzer(sessions, elIdx, this.workspaces, sharedMap);
+    this.config = new ConfigAnalyzer(sessions, elIdx, this.workspaces, { sharedMap, workspaceRoots: this.workspaceRoots });
     this.insights = new InsightsAnalyzer(sessions, elIdx, sharedMap);
     this.flow = new FlowAnalyzer(sessions, elIdx, sharedMap);
     this.context = new ContextAnalyzer(sessions, elIdx, sharedMap);
@@ -128,7 +132,7 @@ export class Analyzer {
     report(4, 'Computing analytics', 10);
 
     const result = await runWarmUpWorker({
-      sessions: this.sessions, editLocIndex: this.editLocIndex, workspaces: this.workspaces,
+      sessions: this.sessions, editLocIndex: this.editLocIndex, workspaces: this.workspaces, workspaceRoots: this.workspaceRoots,
     }, forkWorker).catch((error) => {
       if (forkWorker) throw error;
       warnCore('warmUp', 'worker unavailable, using sync fallback', error);

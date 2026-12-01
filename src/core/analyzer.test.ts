@@ -617,6 +617,18 @@ describe('Analyzer', () => {
       expect(kill).toHaveBeenCalledOnce();
     });
 
+    it('sends each editor chat\'s workspace folder to the warm-up worker', async () => {
+      const child = new ChildProcess();
+      const send = vi.fn((_payload: unknown) => {
+        queueMicrotask(() => child.emit('message', { type: 'result', antiPatterns: null, configHealth: null }));
+        return true;
+      });
+      child.send = send;
+      vi.spyOn(child, 'kill').mockReturnValue(true);
+      await new Analyzer([], undefined, undefined, new Map([['chat', '/work/shop']])).warmUp(undefined, () => child);
+      expect(send.mock.calls[0][0]).toHaveProperty('workspaceRoots', new Map([['chat', '/work/shop']]));
+    });
+
     it('does not run synchronous analytics when an injected child fails', async () => {
       const child = new ChildProcess();
       child.send = () => {

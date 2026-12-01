@@ -8,6 +8,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { Analyzer } from './core/analyzer';
+import { workspaceRootsOf } from './core/analyzer-base';
 import { findLogsDirs, parseAllLogsViaWorker } from './core/parser';
 import { getRuntimeDebugLogPath, installRuntimeDebugHooks, runtimeDebug, setOutputHook } from './core/runtime-debug';
 import { loadAllRuleLayersAsync, loadAllMetricLayersAsync, setDefaultTrustGate, setWorkspaceTrustProvider } from './core/rule-loader';
@@ -53,7 +54,7 @@ async function exportSummaryFromLogs(): Promise<void> {
       const parsed = await parseAllLogsViaWorker(dirs, update => {
         progress.report({ message: update.detail ?? 'Reading session logs' });
       });
-      const analyzer = new Analyzer(parsed.sessions, parsed.editLocIndex, parsed.workspaces);
+      const analyzer = new Analyzer(parsed.sessions, parsed.editLocIndex, parsed.workspaces, workspaceRootsOf(parsed.sessionSourceIndex));
       await exportSummaryFiles(analyzer);
     },
   );

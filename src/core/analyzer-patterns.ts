@@ -5,6 +5,7 @@
 
 /* Recommendations + anti-pattern detection analytics */
 
+import * as os from 'os';
 import { Session, SessionRequest, DateFilter, RecommendationResult, AntiPatternData, PracticeGroup, GroupScore, ProjectOverviewData, ProjectOverviewItem, PatternContribution, WeeklyPatternObservation, RuleFailure } from './types';
 import { toDateStr, normalizeModel, modelMultiplier, extToLang } from './helpers';
 import { LONG_SESSION_REQS } from './constants';
@@ -15,6 +16,7 @@ import {
 } from './detectors';
 import { detectAntiPatterns, getDetectorGroupCounts, type DetectionResult } from './detector-registry';
 import { SEVERITY_PENALTIES } from './detectors/scoring';
+import { rankFiles } from './display-path';
 
 function scoreToStatus(score: number): 'good' | 'needs-improvement' | 'critical' {
   return score >= 70 ? 'good' : score >= 40 ? 'needs-improvement' : 'critical';
@@ -449,18 +451,9 @@ export class PatternsAnalyzer extends AnalyzerBase {
     return timePattern;
   }
 
+  /** The three files edited most often, relative to the workspace folder (see `rankFiles`). */
   private getTopProjectFiles(reqs: SessionRequest[]): string[] {
-    const fileCounts = new Map<string, number>();
-    for (const request of reqs) {
-      for (const file of request.editedFiles) {
-        const short = file.split('/').slice(-2).join('/');
-        fileCounts.set(short, (fileCounts.get(short) || 0) + 1);
-      }
-    }
-    return Array.from(fileCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([file]) => file);
+    return rankFiles(this.fileOccurrences(reqs, r => r.editedFiles), 3, os.homedir()).map(f => f.label);
   }
 
   private getEstimatedProjectLoc(reqs: SessionRequest[]): number {

@@ -230,6 +230,8 @@ function addSessionFiles(
     modelId: project.modelId,
     agent: { extensionDisplayName: 'Synthetic coding agent', id: 'agent' },
     editedFileEvents: index === 0 ? [] : (index === 1 ? [sourceUri] : [sourceUri, testUri]).map(uri => ({ uri: { path: new URL(uri).pathname } })),
+    // The correction turn attaches the source file (#file), as VS Code logs it: a URI path under the home folder.
+    ...(index === 2 ? { variableData: { variables: [{ kind: 'file', name: project.sourceFile, value: { path: new URL(sourceUri).pathname } }] } } : {}),
     result: {
       timings: { firstProgress: 250, totalElapsed: 2_000 + index * 500 },
       metadata: { toolCallRounds: [{ toolCalls: (index === 0 ? ['read_file'] : index === 1

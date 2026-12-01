@@ -12,7 +12,15 @@ function normalizeSeparators(p: string): string {
   return p.replaceAll('\\', '/');
 }
 
+/** `\\?\C:\x` → `C:\x` and `\\?\UNC\server\share` → `\\server\share`: Windows long-path forms,
+ *  which the Copilot app logs as a session's folder. */
+function stripLongPathPrefix(p: string): string {
+  if (/^[\\/]{2}\?[\\/]UNC[\\/]/i.test(p)) return `${p[0]}${p[0]}${p.slice(8)}`;
+  return /^[\\/]{2}\?[\\/]/.test(p) ? p.slice(4) : p;
+}
+
 function decodeFileUri(p: string): string {
+  p = stripLongPathPrefix(p);
   if (!/^file:\/\//i.test(p)) return p;
   let rest = p.replace(/^file:\/\//i, '');
   try { rest = decodeURIComponent(rest); } catch { /* keep the raw text */ }
@@ -75,4 +83,142 @@ export function hideAccountName(text: string, account: string): string {
   if (account.length < 3 || !text) return text;
   const pattern = new RegExp(`(?<=^|[\\\\/])${escapeRegExp(account)}(?=[\\\\/]|$|[\\s'"),;:])`, 'gi');
   return text.replace(pattern, '…');
+}
+
+/** The account name: the home folder's own name. */
+function accountName(home: string): string {
+  return normalizeSeparators(home).replace(/\/+$/, '').split('/').pop() ?? '';
+}
+
+/** Where another account's home folder name sits in `p` (a remote, WSL or other user's home, which `~` doesn't
+ *  cover): the segment after `home` or `Users` at the root of a path, a drive, a UNC share or a URI's host. */
+function otherHomeAccount(p: string): { start: number; end: number } | null {
+  const match = /^(?:[a-z][\w+.-]*:\/\/[^\\/]*|[\\/]{2}[^\\/?]+[\\/][^\\/]+|[A-Za-z]:)?[\\/](?:home|Users)[\\/]([^\\/]+)(?=[\\/]|$)/i.exec(p);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return { start: end - match[1].length, end };
+}
+
+/** `p` with another account's home folder name replaced by `…`. */
+function hideOtherHomeAccount(p: string): string {
+  const at = otherHomeAccount(p);
+  return at ? `${p.slice(0, at.start)}…${p.slice(at.end)}` : p;
+}
+
+/* ---- File lists: Patterns' Hot files, Context Health's Top Referenced Files ---- */
+
+/** A file a session logged: `root` is the session's workspace folder when logged, `workspace` its workspace name. */
+export interface FileLabelInput {
+  file: string;
+  root?: string;
+  workspace?: string;
+}
+
+/** A URI other than a file URI; a scheme of two or more characters, so `C:/` is a drive. */
+const REMOTE_URI = /^[a-z][\w+.-]+:\/\//i;
+
+interface LocatedFile {
+  /** One key per file: workspace and relative path inside a workspace, else the absolute path. */
+  key: string;
+  /** The path inside the workspace folder, or the path as logged when it was logged relative. */
+  relative?: string;
+  path: string;
+}
+
+/** `p` with `/` separators; long-path, file-URI and `/C:/` forms decoded; `.`, `..` and repeated separators resolved. */
+function normalizeFilePath(p: string): string {
+  let s = normalizeSeparators(decodeFileUri(p.trim()));
+  // Other URIs (a remote's files) keep their form.
+  if (REMOTE_URI.test(s)) return s;
+  // VS Code logs a Windows file's URI path: /c:/repo/a.ts
+  if (/^\/[A-Za-z]:(?:\/|$)/.test(s)) s = s.slice(1);
+  const lead = s.startsWith('//') ? '//' : s.startsWith('/') ? '/' : '';
+  const absolute = lead !== '' || /^[A-Za-z]:/.test(s);
+  const segments: string[] = [];
+  for (const segment of s.slice(lead.length).split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      const last = segments.at(-1);
+      if (last !== undefined && last !== '..' && !/^[A-Za-z]:$/.test(last)) { segments.pop(); continue; }
+      if (absolute) continue;
+    }
+    segments.push(segment);
+  }
+  return lead + segments.join('/');
+}
+
+function isAbsolutePath(p: string): boolean {
+  return p.startsWith('/') || /^[A-Za-z]:/.test(p) || REMOTE_URI.test(p);
+}
+
+/** Windows paths (on a drive or a share) compare without case. */
+function caseKey(p: string, windows: boolean): string {
+  return windows ? p.toLowerCase() : p;
+}
+
+function isWindowsPath(p: string): boolean {
+  return /^(?:[A-Za-z]:|\/\/)/.test(p);
+}
+
+/** `file` inside the folder `root` (both normalized, absolute), relative to it; undefined outside it or for the folder
+ *  itself. A whole-segment match, so `/home/dev team/a.ts` is not inside `/home/dev`. */
+function relativeTo(file: string, root: string): string | undefined {
+  const windows = isWindowsPath(root);
+  const folder = caseKey(root, windows).replace(/\/+$/, '');
+  if (folder === '' || !caseKey(file, windows).startsWith(`${folder}/`)) return undefined;
+  return file.slice(folder.length + 1) || undefined;
+}
+
+function locateFile(entry: FileLabelInput): LocatedFile {
+  const path = normalizeFilePath(entry.file);
+  const root = entry.root ? normalizeFilePath(entry.root) : '';
+  const relative = !isAbsolutePath(path) ? path
+    : isAbsolutePath(root) ? relativeTo(path, root) : undefined;
+  if (relative === undefined) return { key: caseKey(path, isWindowsPath(path)), path };
+  return { key: `${entry.workspace ?? ''}\0${caseKey(relative, isWindowsPath(root))}`, relative, path };
+}
+
+function fileLabel(file: LocatedFile, home: string): string {
+  const account = accountName(home);
+  if (file.relative !== undefined) return hideAccountName(file.relative, account);
+  return hideOtherHomeAccount(hideAccountName(normalizeSeparators(shortenHomePath(file.path, home)), account));
+}
+
+/**
+ * How a file is shown in a file list: inside its workspace folder by its path relative to that folder (`src/app.ts`),
+ * elsewhere from `~` for the home folder, with the account name and other accounts' home folder names hidden (`…`),
+ * so neither the home path nor a user name reaches the screen.
+ */
+export function fileDisplayPath(file: string, root: string | undefined, home: string): string {
+  return fileLabel(locateFile({ file, root }), home);
+}
+
+/**
+ * The `limit` files logged most often, labelled by `fileDisplayPath`. A file counts once wherever it is logged from
+ * (relative or absolute, `\\?\\` or file URI); in workspaces with the same name, the same relative path counts as one
+ * file. Different files whose labels would be equal get their workspace's name in front (`api/src/app.ts`), then a
+ * number.
+ */
+export function rankFiles(occurrences: Iterable<FileLabelInput>, limit: number, home: string): { label: string; count: number }[] {
+  const counts = new Map<string, { file: LocatedFile; workspace?: string; count: number }>();
+  for (const entry of occurrences) {
+    const file = locateFile(entry);
+    const found = counts.get(file.key);
+    if (found) found.count++;
+    else counts.set(file.key, { file, workspace: entry.workspace, count: 1 });
+  }
+  const top = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit);
+  const plain = top.map(t => fileLabel(t.file, home));
+  const labels = plain.map((label, i) => {
+    const { file, workspace } = top[i];
+    const shared = plain.some((other, j) => j !== i && other === label);
+    if (!shared || file.relative === undefined || !workspace) return label;
+    return `${displayFolderName(fileLabel(locateFile({ file: workspace }), home))}/${label}`;
+  });
+  const seen = new Map<string, number>();
+  return labels.map((label, i) => {
+    const n = (seen.get(label) ?? 0) + 1;
+    seen.set(label, n);
+    return { label: n > 1 ? `${label} (${n})` : label, count: top[i].count };
+  });
 }

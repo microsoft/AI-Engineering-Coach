@@ -48,7 +48,7 @@ The Projects tab breaks down activity by workspace. For each project, you see:
 - **Estimated lines of code** generated, by every turn
 - **Work pattern** (e.g., "mostly weekdays", "mostly weekends"), from the prompts you typed
 - **Tech stack** tags detected from the files you worked on, in every turn
-- **Hot files** -- The files most frequently edited in AI conversations, in every turn
+- **Hot files** -- The files most frequently edited in AI conversations, in every turn. A file inside the workspace folder is shown by its path relative to that folder (`src/app.ts`), any other file from `~` for your home folder, so neither your home folder nor your user name appears
 - **Activity summary** table with key metrics
 
 A project where you typed no prompts in the selected range isn't listed.
