@@ -257,7 +257,24 @@ describe('computeDirMetas with a Copilot CLI log beside the chats', () => {
 });
 
 describe('computeDirMetas for other directories', () => {
-  it('skips Xcode and CLI directories', () => {
+  it('fingerprints each Copilot CLI/App session folder that has a log, and marks only a changed one stale', async () => {
+    const cliDir = path.join(makeTempDir(), '.copilot', 'session-state');
+    const active = path.join(cliDir, 'active');
+    const idle = path.join(cliDir, 'idle');
+    for (const dir of [active, idle]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'events.jsonl'), '{"type":"session.start"}\n');
+    }
+    fs.mkdirSync(path.join(cliDir, 'no-log'));
+
+    const before = computeDirMetas([cliDir]);
+    expect(Object.keys(before).sort()).toEqual([active, idle]);
+    expect(await computeDirMetasAsync([cliDir])).toEqual(before);
+    fs.appendFileSync(path.join(active, 'events.jsonl'), '{"type":"user.message"}\n');
+    expect([...findStaleDirs(computeDirMetas([cliDir]), before).stale]).toEqual([active]);
+  });
+
+  it('skips Xcode directories', () => {
     const logsDir = makeTempDir();
     const xcodeDir = path.join(logsDir, '.config', 'github-copilot', 'xcode');
     fs.mkdirSync(path.join(xcodeDir, 'workspace1', 'chatSessions'), { recursive: true });

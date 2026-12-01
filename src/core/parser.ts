@@ -14,7 +14,8 @@ import { LOAD_PHASES, phasePct, SLOW_ITEM_MS, type LoadItem, type LoadItemKind }
 import { displayFolderName, hideAccountName, shortenHomePath } from './display-path';
 import { EditLocIndex, replayEditLocOps } from './edit-loc-diff';
 import { getMemoryCache, setMemoryCache, computeDirMetasAsync, loadCacheData, saveCacheData, findStaleDirs, clearCache, stripSessionsForMemory } from './cache';
-import type { DirMetas, ParseResult, SessionSource } from './cache';
+import type { CacheData, DirMetas, ParseResult, SessionSource } from './cache';
+import { isCopilotSessionStateDir } from './cache-fingerprint';
 import { findVsCodeDirs, scanVsCodeDirs, processWorkspaceEntry, processWorkspaceEntryAsync, harnessFromPath } from './parser-vscode';
 import { computeSessionTotals, createRunningTotals, type SessionTotals } from './session-totals';
 import { findXcodeDirs, parseXcodeDatabases, parseXcodeDatabasesAsync } from './parser-xcode';
@@ -253,17 +254,6 @@ type WorkspaceEntryProgress = NonNullable<Parameters<typeof processWorkspaceEntr
 
 type CacheHitResult = { result: ParseResult; dirMetas: DirMetas };
 
-const VOLATILE_HARNESS_SET = new Set([
-  'GitHub Copilot App',
-  'GitHub Copilot CLI',
-  'Xcode',
-]);
-
-function isCopilotSessionStateDir(logsDir: string): boolean {
-  return logsDir.includes(path.join('.copilot', 'session-state'))
-    || logsDir.includes(path.join('.copilot', 'history-session-state'));
-}
-
 function hasHostEditUri(files: Map<string, unknown>): boolean {
   return [...files.keys()].some(file =>
     /^[A-Za-z][A-Za-z0-9+.-]+:/.test(file) && !/^[A-Za-z]:[\\/]/.test(file),
@@ -291,56 +281,51 @@ function removeRefreshableExternalEditLocs(
 }
 
 /**
- * Remove the sessions that every load re-reads from disk instead of the cache: Copilot CLI/App
- * and Xcode sessions, and external Claude/Codex/OpenCode sessions. Their index entries go too,
- * as do the workspace entries that only they referenced and every workspace entry in a Copilot
- * session-state dir, so re-collecting rebuilds them exactly as a cold parse would and drops the
- * ones whose source is gone.
+ * Remove the sessions that every load re-reads from disk instead of the cache: Xcode sessions,
+ * and external Claude/Codex/OpenCode sessions. Their index entries go too, as do the workspace
+ * entries that only they referenced, so re-collecting rebuilds them exactly as a cold parse would
+ * and drops the ones whose source is gone. Copilot CLI/App sessions stay: the directory metadata
+ * of their session folders tells which ones changed.
  */
 function removeRecollectedSessions(result: ParseResult): void {
   removeRefreshableExternalEditLocs(result.sessions, result.editLocIndex);
   const kept: import('./types').Session[] = [];
   const recollectedWorkspaceIds = new Set<string>();
   for (const session of result.sessions) {
-    const isVolatile = VOLATILE_HARNESS_SET.has(session.harness);
-    // A Copilot CLI log beside an editor workspace's chat sessions is read with that workspace, whose directory metadata
-    // keeps it fresh; only the Copilot session-state directories are collected again.
-    const source = result.sessionSourceIndex.get(session.sessionId);
-    const editorSibling = isVolatile && source?.kind === 'cli-events' && !isCopilotSessionStateDir(source.filePath);
-    if (editorSibling || (!isVolatile && !EXTERNAL_HARNESS_SET.has(session.harness))) {
+    const isXcode = session.harness === 'Xcode';
+    if (!isXcode && !EXTERNAL_HARNESS_SET.has(session.harness)) {
       kept.push(session);
       continue;
     }
     recollectedWorkspaceIds.add(session.workspaceId);
     result.sessionSourceIndex.delete(session.sessionId);
-    if (isVolatile) {
+    if (isXcode) {
       for (const request of session.requests) result.editLocIndex.delete(request.requestId);
     }
   }
   for (const session of kept) recollectedWorkspaceIds.delete(session.workspaceId);
-  for (const [id, workspace] of result.workspaces) {
-    if (recollectedWorkspaceIds.has(id) || isCopilotSessionStateDir(workspace.path)) result.workspaces.delete(id);
+  for (const id of result.workspaces.keys()) {
+    if (recollectedWorkspaceIds.has(id)) result.workspaces.delete(id);
   }
   result.sessions = kept;
 }
 
-/** Copilot CLI/App session folders and Xcode dirs that every load reads again (never cached). */
+/** The changed Copilot CLI/App session folders to read again, and the Xcode dirs that every load reads again. */
 interface VolatilePlan {
   items: Array<{ logsDir: string; name: string; harness: string; workspaceKey: string }>;
   xcodeDirs: string[];
 }
 
-function planVolatileHarnesses(logsDirs: string[]): VolatilePlan {
-  const { vsCodeDirs, xcodeDirs } = partitionDirs(logsDirs);
-  const { entries } = scanVsCodeDirs(vsCodeDirs.filter(isCopilotSessionStateDir));
+function planVolatileHarnesses(logsDirs: string[], changedPaths: Iterable<string> = []): VolatilePlan {
   const items: VolatilePlan['items'] = [];
-  for (const { logsDir, dirEntries } of entries) {
+  for (const wsPath of changedPaths) {
+    const logsDir = path.dirname(wsPath);
+    if (!isCopilotSessionStateDir(logsDir)) continue;
+    const name = path.basename(wsPath);
     const harness = harnessFromPath(logsDir);
-    for (const entry of dirEntries) {
-      items.push({ logsDir, name: entry.name, harness, workspaceKey: makeWorkspaceGroupKey(harness, entry.name) });
-    }
+    items.push({ logsDir, name, harness, workspaceKey: makeWorkspaceGroupKey(harness, name) });
   }
-  return { items, xcodeDirs };
+  return { items, xcodeDirs: partitionDirs(logsDirs).xcodeDirs };
 }
 
 function volatilePlanKeys(plan: VolatilePlan, startOrder: number): string[] {
@@ -441,6 +426,115 @@ async function collectVolatileHarnesses(
   await collectXcode(plan.xcodeDirs, result.workspaces, result.sessions, result.editLocIndex, onProgress, result.sessionSourceIndex);
 }
 
+async function collectCachedSources(
+  plan: VolatilePlan,
+  result: ParseResult,
+  onProgress?: ProgressCallback,
+  range: { from: number; to: number; announcePlan: boolean } = { from: 0, to: 1, announcePlan: true },
+): Promise<void> {
+  if (!coldParseRunner) {
+    await collectVolatileHarnesses(plan, result, onProgress, range);
+    await collectExternalHarnesses(result.workspaces, result.sessions, result.editLocIndex, onProgress, result.sessionSourceIndex);
+    return;
+  }
+
+  const volatileWork: WorkspaceWorkItem[] = plan.items.map(item => ({
+    logsDir: item.logsDir,
+    wsId: item.name,
+    harness: item.harness,
+    mtime: 0,
+    workspaceKey: item.workspaceKey,
+    sessionTiles: [],
+  }));
+  const weights = await workItemWeights(volatileWork);
+  const items: ShardItem[] = volatileWork.map((item, index) => ({
+    kind: 'workspace',
+    index,
+    weight: weights[index],
+    logsDir: item.logsDir,
+    wsId: item.wsId,
+    harness: item.harness,
+  }));
+  const externalStart = items.length;
+  for (const [index, name] of EXTERNAL_HARNESS_NAMES.entries()) {
+    items.push({ kind: 'harness', index: externalStart + index, weight: Number.MAX_SAFE_INTEGER, name });
+  }
+
+  const total = plan.items.length;
+  const at = (fraction: number): number => pct(2, range.from + (range.to - range.from) * fraction);
+  if (onProgress && total > 0) {
+    onProgress({
+      phase: 2,
+      detail: `Re-reading ${total} Copilot CLI and App session${total === 1 ? '' : 's'}`,
+      pct: at(0),
+      sessions: result.sessions.length,
+      ...computeSessionTotals(result.sessions, result.editLocIndex),
+      ...(range.announcePlan ? { workspacePlan: volatilePlanKeys(plan, 0) } : {}),
+    });
+    await yieldToLoop();
+  }
+
+  const shardResults = new Array<ShardItemResult | undefined>(items.length);
+  const progressEditLocIndex: EditLocIndex = new Map(
+    [...result.editLocIndex].map(([requestId, files]) => [
+      requestId,
+      new Map([...files].map(([file, delta]) => [file, { ...delta }])),
+    ]),
+  );
+  const running = createRunningTotals(progressEditLocIndex);
+  for (const session of result.sessions) running.add(session);
+  const ctx: ParseContext = { ...result, aiLoc: 0, workspaceRoots: new Map() };
+  let completed = 0;
+  let addedSessions = 0;
+  await coldParseRunner(items, shardResult => {
+    shardResults[shardResult.index] = shardResult;
+    addParseWarningCounts(shardResult.warnings);
+    if (shardResult.index >= total) return;
+
+    replayEditLocOps(progressEditLocIndex, shardResult.editOps);
+    for (const session of shardResult.sessions) running.add(session);
+    addedSessions += shardResult.sessions.length;
+    completed++;
+    const item = plan.items[shardResult.index];
+    const progressItem = loadItem('cli-session', { index: shardResult.index + 1, total }, shardResult.displaySource, {
+      ms: shardResult.ms,
+      sessions: shardResult.sessions.length,
+      skipped: shardResult.failed || shardResult.warnings.failedFiles > 0,
+    });
+    onProgress?.({
+      phase: 2,
+      detail: itemDetail(progressItem),
+      pct: at(completed / total),
+      sessions: result.sessions.length + addedSessions,
+      ...running.snapshot(),
+      workspaceDone: item.workspaceKey,
+      item: progressItem,
+    });
+  });
+
+  for (let index = 0; index < total; index++) {
+    const shardResult = shardResults[index];
+    if (!shardResult) throw new Error(`cached parse shard result ${index} is missing`);
+    applyShardResult(ctx, shardResult);
+  }
+  await collectXcode(plan.xcodeDirs, result.workspaces, result.sessions, result.editLocIndex, onProgress, result.sessionSourceIndex);
+  clearExternalSources(result.sessionSourceIndex);
+  for (let index = externalStart; index < items.length; index++) {
+    const shardResult = shardResults[index];
+    if (!shardResult) throw new Error(`cached parse shard result ${index} is missing`);
+    const harnessIndex = index - externalStart;
+    onProgress?.({
+      phase: 3,
+      detail: EXTERNAL_HARNESS_NAMES[harnessIndex],
+      pct: pct(3, harnessIndex / EXTERNAL_HARNESS_NAMES.length),
+      sessions: result.sessions.length,
+    });
+    await yieldToLoop();
+    applyShardResult(ctx, shardResult);
+    await yieldToLoop();
+  }
+}
+
 async function reportWorkspaceProgress(
   onProgress: ProgressCallback | undefined,
   progress: { processed: number; totalDirs: number; displaySource: string; elapsed: number; sessions: number; added: number; skipped: boolean; workspaceKey: string },
@@ -509,8 +603,7 @@ async function tryMemoryCache(
 
   removeRecollectedSessions(mem.result);
   reportCacheLoaded(report, mem.result, 'memory');
-  await collectVolatileHarnesses(planVolatileHarnesses(logsDirs), mem.result, onProgress);
-  await collectExternalHarnesses(mem.result.workspaces, mem.result.sessions, mem.result.editLocIndex, onProgress, mem.result.sessionSourceIndex);
+  await collectCachedSources(planVolatileHarnesses(logsDirs), mem.result, onProgress);
   sortParseResult(mem.result);
   reportParseTotals(report, mem.result);
   return { result: mem.result, dirMetas: currentMetas };
@@ -519,19 +612,16 @@ async function tryMemoryCache(
 async function tryDiskCache(
   logsDirs: string[],
   currentMetas: DirMetas,
+  cached: CacheData,
   onProgress: ProgressCallback | undefined,
   report: ReportProgress,
 ): Promise<CacheHitResult | null> {
-  const cached = await loadCacheData();
-  if (!cached) return null;
-
   const { stale, removed } = findStaleDirs(currentMetas, cached.dirMetas);
   if (stale.size !== 0 || removed.size !== 0) return null;
 
   removeRecollectedSessions(cached.result);
   reportCacheLoaded(report, cached.result, 'disk');
-  await collectVolatileHarnesses(planVolatileHarnesses(logsDirs), cached.result, onProgress);
-  await collectExternalHarnesses(cached.result.workspaces, cached.result.sessions, cached.result.editLocIndex, onProgress, cached.result.sessionSourceIndex);
+  await collectCachedSources(planVolatileHarnesses(logsDirs), cached.result, onProgress);
   sortParseResult(cached.result);
   setMemoryCache(cached.result, currentMetas);
   runtimeDebug('parser', 'disk-cache-hit', `sessions=${cached.result.sessions.length}`);
@@ -982,15 +1072,21 @@ export async function parseAllLogsAsyncDetailed(
 
   report({ phase: 1, detail: 'Loading disk cache', pct: pct(1, 0.5) });
   await yieldToLoop();
-  const diskHit = await tryDiskCache(logsDirs, currentMetas, onProgress, report);
+  // Read once: the 150 MB file is the slowest part of a load that finds a changed folder.
+  const cached = await loadCacheData();
+  const diskHit = cached ? await tryDiskCache(logsDirs, currentMetas, cached, onProgress, report) : null;
   if (diskHit) return diskHit;
 
-  const cached = await loadCacheData();
   if (cached) {
     const { stale, removed } = findStaleDirs(currentMetas, cached.dirMetas);
 
     const affectedWsIds = new Set<string>();
     for (const fullPath of [...stale, ...removed]) affectedWsIds.add(path.basename(fullPath));
+    // Cached sessions are matched by folder name, so a same-named folder in another dir loses its
+    // sessions too: read it again with the changed one.
+    for (const wsPath of Object.keys(currentMetas)) {
+      if (affectedWsIds.has(path.basename(wsPath))) stale.add(wsPath);
+    }
 
     removeRecollectedSessions(cached.result);
     const { workspaces, sessions: cachedSessions, editLocIndex, sessionSourceIndex } = cached.result;
@@ -1009,7 +1105,7 @@ export async function parseAllLogsAsyncDetailed(
     for (const wsId of affectedWsIds) workspaces.delete(wsId);
     for (const reqId of staleRequestIds) editLocIndex.delete(reqId);
 
-    const stalePaths = [...stale];
+    const stalePaths = [...stale].filter(wsPath => !isCopilotSessionStateDir(path.dirname(wsPath)));
     const staleWork = stalePaths.map((wsPath) => {
       const logsDir = path.dirname(wsPath);
       const wsId = path.basename(wsPath);
@@ -1034,7 +1130,7 @@ export async function parseAllLogsAsyncDetailed(
     }
     // The volatile re-read follows the changed workspaces inside phase 2: give each step its
     // share of the phase and one combined grid plan, so the percentage never restarts.
-    const volatilePlan = planVolatileHarnesses(logsDirs);
+    const volatilePlan = planVolatileHarnesses(logsDirs, stale);
     const stepTotal = stalePaths.length + volatilePlan.items.length;
     const staleShare = stepTotal > 0 ? stalePaths.length / stepTotal : 0;
     report({
@@ -1068,13 +1164,12 @@ export async function parseAllLogsAsyncDetailed(
       if (done % 20 === 0 || done === stalePaths.length) await yieldToLoop();
     }
 
-    await collectVolatileHarnesses(volatilePlan, {
+    await collectCachedSources(volatilePlan, {
       workspaces,
       sessions: freshSessions,
       editLocIndex,
       sessionSourceIndex: freshSessionSourceIndex,
     }, onProgress, { from: staleShare, to: 1, announcePlan: false });
-    await collectExternalHarnesses(workspaces, freshSessions, editLocIndex, onProgress, freshSessionSourceIndex);
 
     const result: ParseResult = { workspaces, sessions: freshSessions, editLocIndex, sessionSourceIndex: freshSessionSourceIndex };
     sortParseResult(result);

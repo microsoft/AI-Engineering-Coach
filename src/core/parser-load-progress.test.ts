@@ -45,8 +45,9 @@ import type { ParseResult } from './parser';
 import type { Session } from './types';
 import { parseAllLogsAsyncDetailed, setColdParseRunner } from './parser';
 import { runShardItemsInProcess } from './parse-shard';
+import { addEditLoc } from './edit-loc-diff';
 import { collectExternalHarness } from './parser-harnesses';
-import { findStaleDirs, loadCacheData } from './cache';
+import { computeDirMetasAsync, findStaleDirs, loadCacheData } from './cache';
 import { processWorkspaceEntryAsync, scanVsCodeDirs } from './parser-vscode';
 
 function makeResult(): ParseResult {
@@ -77,12 +78,18 @@ function dirEntry(name: string): Dirent {
   return { name } as Dirent;
 }
 
+/** Copilot CLI/App session folders whose directory metadata changed since the cache was written. */
+function changedCliFolders(cliDir: string, ...names: string[]): void {
+  vi.mocked(findStaleDirs).mockReturnValue({ stale: new Set(names.map(name => path.join(cliDir, name))), removed: new Set() });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(scanVsCodeDirs).mockReturnValue({ entries: [], totalDirs: 0 });
   vi.mocked(processWorkspaceEntryAsync).mockResolvedValue('');
   vi.mocked(loadCacheData).mockResolvedValue(null);
   vi.mocked(findStaleDirs).mockReturnValue({ stale: new Set(), removed: new Set() });
+  vi.mocked(computeDirMetasAsync).mockResolvedValue({});
 });
 
 type ProgressUpdate = Parameters<NonNullable<Parameters<typeof parseAllLogsAsyncDetailed>[1]>>[0];
@@ -123,15 +130,12 @@ it.each([0, 1])('shows pending harnesses during a sharded parse with %i workspac
   expect(progress.filter(update => update.workspaceDone)).toHaveLength(count);
 });
 
-it('reports a cached load in phase order, with the CLI re-read as countable progress', async () => {
+it('reports a cached load in phase order, with the changed CLI sessions as countable progress', async () => {
   const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
   const cachedResult = makeResult();
   cachedResult.sessions.push(makeSession({ sessionId: 'cached-vscode' }));
   vi.mocked(loadCacheData).mockResolvedValue({ result: cachedResult, dirMetas: {} });
-  vi.mocked(scanVsCodeDirs).mockReturnValue({
-    entries: [{ logsDir: cliDir, dirEntries: [dirEntry('cli-a'), dirEntry('cli-b'), dirEntry('cli-c')] }],
-    totalDirs: 3,
-  });
+  changedCliFolders(cliDir, 'cli-a', 'cli-b', 'cli-c');
   vi.mocked(processWorkspaceEntryAsync).mockImplementation((_logsDir, wsId, _harness, ctx) => {
     ctx.sessions.push(makeSession({
       sessionId: wsId,
@@ -156,15 +160,65 @@ it('reports a cached load in phase order, with the CLI re-read as countable prog
   expect(progress.at(-1)).toMatchObject({ phase: 3, detail: 'Found 4 sessions', sessions: 4 });
 });
 
-it('keeps an incremental load moving forward through changed workspaces and the CLI re-read', async () => {
+it('runs changed CLI sessions and external harnesses through the shard runner', async () => {
+  const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
+  vi.mocked(loadCacheData).mockResolvedValue({ result: makeResult(), dirMetas: {} });
+  changedCliFolders(cliDir, 'cli-a', 'cli-b');
+  vi.mocked(processWorkspaceEntryAsync).mockImplementation((_logsDir, wsId, _harness, ctx) => {
+    ctx.sessions.push(makeSession({ sessionId: wsId, harness: 'GitHub Copilot CLI' }));
+    return Promise.resolve(`repo-${wsId}`);
+  });
+  vi.mocked(collectExternalHarness).mockImplementation(async (name, ctx) => {
+    ctx.sessions.push(makeSession({ sessionId: name, harness: name }));
+  });
+  const progress: ProgressUpdate[] = [];
+  setColdParseRunner(async (items, onResult) => {
+    expect(items.filter(item => item.kind === 'workspace')).toHaveLength(2);
+    expect(items.filter(item => item.kind === 'harness')).toHaveLength(3);
+    await runShardItemsInProcess(items, onResult);
+  });
+
+  try {
+    const result = await parseAllLogsAsyncDetailed([cliDir], update => { progress.push({ ...update }); });
+    expect(result.result.sessions.map(session => session.sessionId).sort()).toEqual([
+      'Claude Code', 'Codex CLI', 'OpenCode', 'cli-a', 'cli-b',
+    ]);
+  } finally {
+    setColdParseRunner(undefined);
+  }
+
+  expectForwardOnly(progress);
+  expect(progress.filter(update => update.workspaceDone)).toHaveLength(2);
+  expect(progress.filter(update => update.phase === 3 && update.detail !== 'Found 5 sessions')
+    .map(update => update.detail)).toEqual(['Claude Code', 'Codex CLI', 'OpenCode']);
+});
+
+it('does not apply cached edit totals twice while reporting shard progress', async () => {
+  const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
+  const cachedResult = makeResult();
+  cachedResult.editLocIndex.set('shared', new Map([['file.ts', { added: 2, removed: 1 }]]));
+  vi.mocked(loadCacheData).mockResolvedValue({ result: cachedResult, dirMetas: {} });
+  changedCliFolders(cliDir, 'cli-a');
+  vi.mocked(processWorkspaceEntryAsync).mockImplementation((_logsDir, _wsId, _harness, ctx) => {
+    addEditLoc(ctx.editLocIndex, 'shared', 'file.ts', 3, 0);
+    return Promise.resolve('repo');
+  });
+  setColdParseRunner(runShardItemsInProcess);
+  try {
+    const result = await parseAllLogsAsyncDetailed([cliDir], () => {});
+    expect(result.result.editLocIndex.get('shared')?.get('file.ts')).toEqual({ added: 5, removed: 1 });
+  } finally {
+    setColdParseRunner(undefined);
+  }
+});
+
+it('keeps an incremental load moving forward through changed workspaces and changed CLI sessions', async () => {
   const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
   const staleDir = path.join('/logs/vscode', 'ws-stale');
   const cachedResult = makeResult();
   vi.mocked(loadCacheData).mockResolvedValue({ result: cachedResult, dirMetas: {} });
-  vi.mocked(findStaleDirs).mockReturnValue({ stale: new Set([staleDir]), removed: new Set() });
-  vi.mocked(scanVsCodeDirs).mockReturnValue({
-    entries: [{ logsDir: cliDir, dirEntries: [dirEntry('cli-a'), dirEntry('cli-b')] }],
-    totalDirs: 2,
+  vi.mocked(findStaleDirs).mockReturnValue({
+    stale: new Set([staleDir, path.join(cliDir, 'cli-a'), path.join(cliDir, 'cli-b')]), removed: new Set(),
   });
   const progress: ProgressUpdate[] = [];
 
@@ -229,10 +283,7 @@ it('uses the source index for the folder of VS Code chat sessions, so same-named
 it('reports reading progress inside a large CLI session on a cached load', async () => {
   const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
   vi.mocked(loadCacheData).mockResolvedValue({ result: makeResult(), dirMetas: {} });
-  vi.mocked(scanVsCodeDirs).mockReturnValue({
-    entries: [{ logsDir: cliDir, dirEntries: [dirEntry('cli-a'), dirEntry('cli-b')] }],
-    totalDirs: 2,
-  });
+  changedCliFolders(cliDir, 'cli-a', 'cli-b');
   vi.mocked(processWorkspaceEntryAsync).mockImplementation((...args: Parameters<typeof processWorkspaceEntryAsync>) => {
     const [, wsId, , ctx, onWorkspaceProgress] = args;
     onWorkspaceProgress?.({ wsName: `repo-${wsId}`, detail: 'events.jsonl 50%', completed: 1, total: 2 });
@@ -313,4 +364,37 @@ it('reports reading progress inside a large changed workspace on an incremental 
   // Half of the only changed workspace is half of phase 2 (no CLI sessions to share it with).
   expect(reading[0].pct).toBe(43);
   for (let i = 1; i < progress.length; i++) expect(progress[i].pct).toBeGreaterThanOrEqual(progress[i - 1].pct);
+});
+
+it('keeps unchanged CLI sessions from the disk cache without reading them again', async () => {
+  const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
+  const cachedResult = makeResult();
+  cachedResult.sessions.push(makeSession({ sessionId: 'cached-cli', workspaceId: 'cli-a', harness: 'GitHub Copilot CLI' }));
+  vi.mocked(loadCacheData).mockResolvedValue({ result: cachedResult, dirMetas: {} });
+
+  const { result } = await parseAllLogsAsyncDetailed([cliDir]);
+
+  expect(result.sessions.map(session => session.sessionId)).toEqual(['cached-cli']);
+  expect(processWorkspaceEntryAsync).not.toHaveBeenCalled();
+  expect(loadCacheData).toHaveBeenCalledTimes(1);
+});
+
+it('reads a same-named folder again when another folder with its name changed', async () => {
+  const cliDir = path.join(os.homedir(), '.copilot', 'session-state');
+  const historyDir = path.join(os.homedir(), '.copilot', 'history-session-state');
+  const cachedResult = makeResult();
+  cachedResult.sessions.push(
+    makeSession({ sessionId: 'kept', workspaceId: 'cli-b', harness: 'GitHub Copilot CLI' }),
+    makeSession({ sessionId: 'old', workspaceId: 'cli-a', harness: 'GitHub Copilot CLI' }),
+  );
+  const metas = { [path.join(cliDir, 'cli-a')]: { chatCount: 0, chatMaxMtime: 0, editCount: 0, editMaxMtime: 0, cli: 'new' },
+    [path.join(historyDir, 'cli-a')]: { chatCount: 0, chatMaxMtime: 0, editCount: 0, editMaxMtime: 0, cli: 'same' } };
+  vi.mocked(computeDirMetasAsync).mockResolvedValue(metas);
+  vi.mocked(loadCacheData).mockResolvedValue({ result: cachedResult, dirMetas: {} });
+  changedCliFolders(cliDir, 'cli-a');
+
+  await parseAllLogsAsyncDetailed([cliDir, historyDir]);
+
+  expect(vi.mocked(processWorkspaceEntryAsync).mock.calls.map(([logsDir, wsId]) => path.join(logsDir, wsId)).sort())
+    .toEqual([path.join(cliDir, 'cli-a'), path.join(historyDir, 'cli-a')].sort());
 });

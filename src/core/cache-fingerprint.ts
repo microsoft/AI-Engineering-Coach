@@ -4,13 +4,24 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* Fingerprints of an editor workspace directory, for the disk cache to tell which workspaces changed: its chat and
- * editing-session folders, and the Copilot CLI log read with it. */
+ * editing-session folders, and the Copilot CLI log read with it. A Copilot CLI/App session folder has only the log. */
 
 import * as fs from 'fs';
 import * as path from 'path';
 
 /** Files a Copilot CLI log beside an editor workspace's chats is read with: the log, and its sidecar (harness, name). */
 const CLI_SIBLINGS = ['events.jsonl', 'workspace.yaml'];
+
+/** A Copilot CLI/App session-state directory, whose folders each hold one session log. */
+export function isCopilotSessionStateDir(logsDir: string): boolean {
+  return logsDir.includes(path.join('.copilot', 'session-state'))
+    || logsDir.includes(path.join('.copilot', 'history-session-state'));
+}
+
+/** The fingerprint of a folder without an `events.jsonl`: the parser reads no session from it. */
+export function isMissingCliLog(fingerprint: string): boolean {
+  return fingerprint.startsWith('-|');
+}
 
 function statStamp(st: fs.Stats | null): string {
   return st ? `${st.size}:${st.mtimeMs}` : '-';
