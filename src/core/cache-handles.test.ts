@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearCache, flushCacheWrites, loadCacheData, saveCacheData, type ParseResult } from './cache';
+import { clearCache, flushCacheWrites, getMemoryCache, loadCacheData, saveCacheData, setMemoryCache, type ParseResult } from './cache';
 import { createSession } from './parser-shared';
 
 const signedIn = vi.hoisted(() => ({ handles: [] as string[] }));
@@ -38,5 +38,12 @@ describe('cache and signed-in GitHub handles', () => {
     await saveOneSession();
     signedIn.handles = ['other', 'OCTO-DEV'];
     expect((await loadCacheData())?.result.sessions.length).toBe(1);
+  });
+
+  it('drops the parse kept in memory when the signed-in handles change', () => {
+    setMemoryCache({ workspaces: new Map(), sessions: [], editLocIndex: new Map(), sessionSourceIndex: new Map() }, {});
+    expect(getMemoryCache()).not.toBeNull();
+    signedIn.handles = ['octo-dev'];
+    expect(getMemoryCache()).toBeNull();
   });
 });

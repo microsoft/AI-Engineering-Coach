@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -168,6 +169,22 @@ describe('dashboard startup', () => {
     } finally {
       workspace.name = 'test-workspace';
       workspace.workspaceFolders = undefined;
+    }
+  });
+
+  it('parses again when the dashboard reopens after signing in, so kept workspace names lose the handle', async () => {
+    const saved = process.env.HOME;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aec-panel-sign-in-'));
+    process.env.HOME = home;
+    try {
+      panelCache.store(result, new Analyzer([]));
+      fs.mkdirSync(path.join(home, '.copilot'));
+      fs.writeFileSync(path.join(home, '.copilot', 'config.json'), JSON.stringify({ lastLoggedInUser: { login: 'octo-dev' } }));
+      DashboardPanel.createOrShow(context.extensionUri, context);
+      await vi.waitFor(() => expect(mocks.parse).toHaveBeenCalled());
+    } finally {
+      process.env.HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
     }
   });
 

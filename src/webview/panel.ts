@@ -236,6 +236,9 @@ export class DashboardPanel {
         clearCache();
         clearCatalogCache();
         panelCache.clear();
+      } else if (!panelCache.current) {
+        // Signed in or out since: kept workspace names may hold a handle, so parse again (the disk cache is re-checked).
+        panelCache.clear();
       }
       if (panelCache.analyzerInstance && panelCache.result) {
         runtimeDebug('panel', 'loadData-cache-hit');

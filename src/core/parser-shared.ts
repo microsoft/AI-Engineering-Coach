@@ -23,6 +23,12 @@ export function signedInHandles(): string[] {
   return knownHandles(localScrubContext());
 }
 
+/** The signed-in handles as one comparable key (order and case don't matter): a cache whose workspace names were
+ *  written under another key keeps a handle on screen, so it is rebuilt. */
+export function signedInHandlesKey(): string {
+  return signedInHandles().map(h => h.toLowerCase()).sort().join(',');
+}
+
 /** The name a session's workspace is grouped and shown by, from its folder: the folder's name,
  *  `~` for the home folder, never the path, the user name or a signed-in GitHub handle. */
 export function workspaceNameFromRoot(root: string, fallback = 'unknown'): string {

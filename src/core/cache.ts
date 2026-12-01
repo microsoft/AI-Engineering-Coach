@@ -18,9 +18,8 @@ import { Session, Workspace, type TimelineSessionText, type TimelineTextScope, t
 import { EditLoc, EditLocIndex } from './edit-loc-diff';
 import { warnCore } from './log';
 import { loadSessionDetails, loadSessionTimelineText } from './session-image-loader';
-import { knownHandles, type ScrubContext } from './session-labels';
-import { localScrubContext } from './session-workspace-meta';
-import { stripSingleSession } from './parser-shared';
+import type { ScrubContext } from './session-labels';
+import { signedInHandlesKey, stripSingleSession } from './parser-shared';
 import { getCacheDir } from './cache-paths';
 import { isCacheWriteWorkerResult, removeStaleTempFiles, writeCacheFiles, type CacheWritePayload } from './cache-write';
 import { runtimeDebug } from './runtime-debug';
@@ -89,14 +88,8 @@ const MAX_CACHE_META_BYTES = 64 * 1024 * 1024; // 64 MiB
 interface CacheMetaPayload {
   version: number;
   dirMetas: DirMetas;
-  /** The signed-in GitHub handles workspace names were written without (see `handlesKey`). */
+  /** The signed-in GitHub handles workspace names were written without (see `signedInHandlesKey`). */
   handles: string;
-}
-
-/** Workspace names drop the GitHub handles the user is signed in with, so a cache written under other handles (for
- *  example before signing in) would keep a handle on screen: it is re-parsed instead. */
-function handlesKey(): string {
-  return knownHandles(localScrubContext()).map(h => h.toLowerCase()).sort().join(',');
 }
 
 interface SerializedCachePayload {
@@ -136,14 +129,15 @@ function readSerializedCachePayload(value: unknown): SerializedCachePayload | nu
 
 /* ---- In-memory cache ---- */
 
-let memoryCache: CacheData | null = null;
+let memoryCache: (CacheData & { handles: string }) | null = null;
 
+/** The parse kept in memory, unless it was written under other signed-in GitHub handles (see `signedInHandlesKey`). */
 export function getMemoryCache(): CacheData | null {
-  return memoryCache;
+  return memoryCache && memoryCache.handles === signedInHandlesKey() ? memoryCache : null;
 }
 
 export function setMemoryCache(result: ParseResult, dirMetas: DirMetas): void {
-  memoryCache = { result, dirMetas };
+  memoryCache = { result, dirMetas, handles: signedInHandlesKey() };
 }
 
 /* ---- Compute per-workspace-dir fingerprints ---- */
@@ -278,7 +272,7 @@ export async function loadCacheData(): Promise<CacheData | null> {
     }
     const meta = readCacheMetaPayload(JSON.parse(fs.readFileSync(cacheMeta, 'utf-8')) as unknown);
     if (!meta || meta.version !== CACHE_VERSION) return null; // old format – full re-parse
-    if (meta.handles !== handlesKey()) return null; // names written under other GitHub handles
+    if (meta.handles !== signedInHandlesKey()) return null; // names written under other GitHub handles
 
     const cacheSize = (await fs.promises.stat(cacheFile)).size;
     if (cacheSize > MAX_CACHE_FILE_BYTES) {
@@ -381,7 +375,7 @@ export function saveCacheData(result: ParseResult, dirMetas: DirMetas): Promise<
       ),
       sessionSourceIndex: Array.from(result.sessionSourceIndex.entries()),
     };
-    const meta = { version: CACHE_VERSION, dirMetas, handles: handlesKey(), savedAt: Date.now() };
+    const meta = { version: CACHE_VERSION, dirMetas, handles: signedInHandlesKey(), savedAt: Date.now() };
     write = startCacheWrite({
       cacheFile: path.join(dir, 'parsed.json'),
       metaFile: path.join(dir, 'meta.json'),
