@@ -23,7 +23,7 @@ import { stripSingleSession } from './parser-shared';
 import { getCacheDir } from './cache-paths';
 import { isCacheWriteWorkerResult, removeStaleTempFiles, writeCacheFiles, type CacheWritePayload } from './cache-write';
 import { runtimeDebug } from './runtime-debug';
-import { cliFingerprint, cliFingerprintAsync, dirFingerprint, dirFingerprintAsync } from './cache-fingerprint';
+import { cliFingerprint, cliFingerprintAsync, dirFingerprint, dirFingerprintAsync, isCopilotSessionStateDir, isMissingCliLog } from './cache-fingerprint';
 
 export interface ParseResult {
   workspaces: Map<string, Workspace>;
@@ -141,15 +141,19 @@ export function setMemoryCache(result: ParseResult, dirMetas: DirMetas): void {
 export function computeDirMetas(logsDirs: string[]): DirMetas {
   const metas: DirMetas = {};
   for (const logsDir of logsDirs) {
-    // Skip non-VS-Code dirs (Xcode / CLI) – they are always re-parsed
-    if (logsDir.includes(path.join('.config', 'github-copilot', 'xcode')) ||
-        logsDir.includes(path.join('.copilot', 'session-state')) ||
-        logsDir.includes(path.join('.copilot', 'history-session-state'))) continue;
+    // Skip Xcode: its databases are always re-parsed
+    if (logsDir.includes(path.join('.config', 'github-copilot', 'xcode'))) continue;
+    const sessionState = isCopilotSessionStateDir(logsDir);
     try {
       const entries = fs.readdirSync(logsDir, { withFileTypes: true });
       for (const e of entries) {
         if (!e.isDirectory()) continue;
         const wsPath = path.join(logsDir, e.name);
+        if (sessionState) {
+          const cli = cliFingerprint(wsPath);
+          if (!isMissingCliLog(cli)) metas[wsPath] = cliSessionMeta(cli);
+          continue;
+        }
 
         // Use directory-level fingerprints instead of stat-ing every file.
         // A dir's mtime changes when files are added/removed/renamed inside it.
@@ -169,6 +173,11 @@ export function computeDirMetas(logsDirs: string[]): DirMetas {
   return metas;
 }
 
+/** A Copilot CLI/App session folder: only its log and sidecar decide whether the cached session is current. */
+function cliSessionMeta(cli: string): DirMeta {
+  return { chatCount: 0, chatMaxMtime: 0, editCount: 0, editMaxMtime: 0, cli };
+}
+
 /**
  * Async version: computes dir metas with concurrent I/O for speed.
  * Processes workspace directories in parallel batches.
@@ -178,16 +187,15 @@ export async function computeDirMetasAsync(logsDirs: string[]): Promise<DirMetas
   const CONCURRENCY = 64;
 
   // Collect all workspace paths first
-  const wsPaths: string[] = [];
+  const wsPaths: Array<{ wsPath: string; sessionState: boolean }> = [];
   for (const logsDir of logsDirs) {
-    if (logsDir.includes(path.join('.config', 'github-copilot', 'xcode')) ||
-        logsDir.includes(path.join('.copilot', 'session-state')) ||
-        logsDir.includes(path.join('.copilot', 'history-session-state'))) continue;
+    if (logsDir.includes(path.join('.config', 'github-copilot', 'xcode'))) continue;
+    const sessionState = isCopilotSessionStateDir(logsDir);
     try {
       const entries = await fs.promises.readdir(logsDir, { withFileTypes: true });
       for (const e of entries) {
         if (!e.isDirectory()) continue;
-        wsPaths.push(path.join(logsDir, e.name));
+        wsPaths.push({ wsPath: path.join(logsDir, e.name), sessionState });
       }
     } catch { /* cannot read logsDir */ }
   }
@@ -196,25 +204,24 @@ export async function computeDirMetasAsync(logsDirs: string[]): Promise<DirMetas
   for (let i = 0; i < wsPaths.length; i += CONCURRENCY) {
     const batch = wsPaths.slice(i, i + CONCURRENCY);
     const results = await Promise.allSettled(
-      batch.map(async wsPath => {
+      batch.map(async ({ wsPath, sessionState }): Promise<{ wsPath: string; meta: DirMeta | null }> => {
+        if (sessionState) {
+          const cli = await cliFingerprintAsync(wsPath);
+          return { wsPath, meta: isMissingCliLog(cli) ? null : cliSessionMeta(cli) };
+        }
         const [chat, edit, cli] = await Promise.all([
           dirFingerprintAsync(path.join(wsPath, 'chatSessions')),
           dirFingerprintAsync(path.join(wsPath, 'chatEditingSessions'), true),
           cliFingerprintAsync(wsPath),
         ]);
-        return { wsPath, chat, edit, cli };
+        return {
+          wsPath,
+          meta: { chatCount: chat.count, chatMaxMtime: chat.mtime, editCount: edit.count, editMaxMtime: edit.mtime, cli },
+        };
       })
     );
     for (const r of results) {
-      if (r.status === 'fulfilled') {
-        metas[r.value.wsPath] = {
-          chatCount: r.value.chat.count,
-          chatMaxMtime: r.value.chat.mtime,
-          editCount: r.value.edit.count,
-          editMaxMtime: r.value.edit.mtime,
-          cli: r.value.cli,
-        };
-      }
+      if (r.status === 'fulfilled' && r.value.meta) metas[r.value.wsPath] = r.value.meta;
     }
   }
   return metas;
