@@ -323,6 +323,17 @@ describe('parseCLIWorkspaceName', () => {
     fs.writeFileSync(wsYaml, `cwd: ${os.homedir()}\n`);
     expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
   });
+
+  it('reads a quoted cwd as YAML, for the name and the folder path alike', () => {
+    const dir = makeTempDir();
+    const wsYaml = path.join(dir, 'workspace.yaml');
+    fs.writeFileSync(wsYaml, `cwd: '${os.homedir()}'\n`);
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('~');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe(os.homedir());
+    fs.writeFileSync(wsYaml, 'cwd: "/work/my: app"\n');
+    expect(parseCLIWorkspaceName(wsYaml)).toBe('my: app');
+    expect(parseCLIWorkspaceFolderPath(wsYaml)).toBe('/work/my: app');
+  });
 });
 
 describe('parseWorkspaceName', () => {

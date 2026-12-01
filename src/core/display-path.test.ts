@@ -104,6 +104,11 @@ describe('workspaceFolderName', () => {
     expect(workspaceFolderName('/home/devops', '/home/dev')).toBe('devops');
   });
 
+  it('names a remote home ~ even when the account name is short', () => {
+    expect(workspaceFolderName('/remote/home/al', '/home/al')).toBe('~');
+    expect(workspaceDisplayLabels([{ name: 'al' }], '/home/al')[0].label).toBe('~');
+  });
+
   it('works with a drive-root home and returns nothing for a bare root', () => {
     expect(workspaceFolderName('C:\\work\\api', 'C:\\')).toBe('api');
     expect(workspaceFolderName('/', '/home/dev')).toBe('');

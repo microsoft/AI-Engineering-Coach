@@ -90,9 +90,10 @@ function accountName(home: string): string {
   return normalizeSeparators(home).replace(/\/+$/, '').split('/').pop() ?? '';
 }
 
-/** A folder name equal to the account name is a home folder (local or remote): shown as `~`. */
+/** A folder name equal to the account name is a home folder (local or remote): shown as `~`. An exact match, so
+ *  unlike `hideAccountName` even a short account name is hidden. */
 function hideHomeName(name: string, account: string): string {
-  return account.length >= 3 && name.toLowerCase() === account.toLowerCase() ? '~' : name;
+  return account !== '' && name.toLowerCase() === account.toLowerCase() ? '~' : name;
 }
 
 /**

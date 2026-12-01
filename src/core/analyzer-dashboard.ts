@@ -218,18 +218,23 @@ export class DashboardAnalyzer extends AnalyzerBase {
     };
   }
 
-  getWorkspaceBreakdown(f?: DateFilter): WorkspaceBreakdown {
+  /** `rootOf` gives a session's folder: editor chats keep theirs in the parse result's source index, not on the
+   *  session, so the RPC handler passes a lookup that reads both. */
+  getWorkspaceBreakdown(f?: DateFilter, rootOf: (s: Session) => string | undefined = s => s.workspaceRootPath): WorkspaceBreakdown {
     // Workspaces are named by their folder, so same-named folders share a name; split a name by
     // the folders its sessions logged, so `team-a/api` and `team-b/api` stay apart.
     const byName = new Map<string, Map<string, { root?: string; count: number }>>();
+    const roots = new Map<Session, string | undefined>();
     for (const r of this.filter(f)) {
       const session = this.requestSessionMap.get(r);
       if (!session) continue;
-      const roots = byName.get(session.workspaceName) ?? new Map<string, { root?: string; count: number }>();
-      byName.set(session.workspaceName, roots);
-      const key = session.workspaceRootPath ? workspaceRootKey(session.workspaceRootPath) : '';
-      const entry = roots.get(key) ?? { root: session.workspaceRootPath, count: 0 };
-      roots.set(key, entry);
+      if (!roots.has(session)) roots.set(session, rootOf(session));
+      const root = roots.get(session);
+      const named = byName.get(session.workspaceName) ?? new Map<string, { root?: string; count: number }>();
+      byName.set(session.workspaceName, named);
+      const key = root ? workspaceRootKey(root) : '';
+      const entry = named.get(key) ?? { root, count: 0 };
+      named.set(key, entry);
       entry.count++;
     }
     const rows: { name: string; root?: string; count: number }[] = [];

@@ -10,6 +10,7 @@ import * as path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { assertTrustedPath, MAX_FILE_SIZE, prefetchCache, readFileSafe, recordFailedFile, recordSkippedLines, workspaceNameFromRoot } from './parser-shared';
 import { fileUriToPath } from './helpers';
+import { yamlScalar } from './session-workspace-meta';
 import { debugCore, warnCore } from './log';
 import { imageReferencesFromVariables, loadImageReferences } from './image-data';
 import type { SelectedModelLimits } from './vscode-model-limits';
@@ -508,10 +509,8 @@ export function parseWorkspaceFolderPath(wsJsonPath: string): string | null {
 
 export function parseCLIWorkspaceName(wsYamlPath: string): string {
   try {
-    const raw = readFile(wsYamlPath);
-    const cwdMatch = raw.match(/^cwd:\s*(.+)$/m);
-    if (cwdMatch) return workspaceNameFromRoot(cwdMatch[1]);
-    return 'unknown';
+    const cwd = yamlScalar(readFile(wsYamlPath), 'cwd');
+    return cwd ? workspaceNameFromRoot(cwd) : 'unknown';
   } catch (e) {
     debugCore('parser-vscode', `Could not parse CLI workspace name from ${wsYamlPath}`, e);
     return 'unknown';
@@ -524,10 +523,7 @@ export function parseCLIWorkspaceName(wsYamlPath: string): string {
  *  per-workspace fs probes. */
 export function parseCLIWorkspaceFolderPath(wsYamlPath: string): string | null {
   try {
-    const raw = readFile(wsYamlPath);
-    const cwdMatch = raw.match(/^cwd:\s*(.+)$/m);
-    if (!cwdMatch) return null;
-    const cwd = cwdMatch[1].trim();
+    const cwd = yamlScalar(readFile(wsYamlPath), 'cwd').trim();
     if (!cwd.startsWith('/') && !/^[A-Za-z]:/.test(cwd)) return null;
     return cwd.replace(/\/+$/, '');
   } catch (e) {
