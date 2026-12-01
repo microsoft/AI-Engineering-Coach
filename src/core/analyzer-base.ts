@@ -58,12 +58,12 @@ export class AnalyzerBase {
     return map;
   }
 
-  /** Each file `files` lists for `reqs`, with its session's workspace folder and name, for `rankFiles`. */
-  protected *fileOccurrences(reqs: Iterable<SessionRequest>, files: (r: SessionRequest) => readonly string[]): Generator<FileLabelInput> {
+  /** For each of `reqs`, the files `files` lists, with the session's workspace folder and name, for `rankFiles`. */
+  protected *fileOccurrences(reqs: Iterable<SessionRequest>, files: (r: SessionRequest) => readonly string[]): Generator<FileLabelInput[]> {
     for (const r of reqs) {
       const session = this.requestSessionMap.get(r);
       const root = session ? session.workspaceRootPath ?? this.workspaceRoots.get(session.sessionId) : undefined;
-      for (const file of files(r)) yield { file, root, workspace: session?.workspaceName };
+      yield files(r).map(file => ({ file, root, workspace: session?.workspaceName }));
     }
   }
 

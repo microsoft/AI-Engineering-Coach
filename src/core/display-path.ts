@@ -118,16 +118,26 @@ export interface FileLabelInput {
 const REMOTE_URI = /^[a-z][\w+.-]+:\/\//i;
 
 interface LocatedFile {
-  /** One key per file: workspace and relative path inside a workspace, else the absolute path. */
+  /** One key per file: its absolute path when known, else its workspace and the path as logged. */
   key: string;
-  /** The path inside the workspace folder, or the path as logged when it was logged relative. */
+  /** The path inside the session's workspace folder, or the path as logged when it was logged relative. */
   relative?: string;
   path: string;
+  workspace?: string;
+}
+
+/** `file://server/share/a` → `//server/share/a`, `file://localhost/a` → `/a`: a file URI's host is part of its path. */
+function fileUriHost(p: string): string {
+  const match = /^file:\/\/([^/\\]+)([/\\].*)?$/i.exec(p);
+  if (!match) return p;
+  let rest = match[2] ?? '/';
+  try { rest = decodeURIComponent(rest); } catch { /* keep the raw text */ }
+  return match[1].toLowerCase() === 'localhost' ? rest : `//${match[1]}${rest}`;
 }
 
 /** `p` with `/` separators; long-path, file-URI and `/C:/` forms decoded; `.`, `..` and repeated separators resolved. */
 function normalizeFilePath(p: string): string {
-  let s = normalizeSeparators(decodeFileUri(p.trim()));
+  let s = normalizeSeparators(decodeFileUri(fileUriHost(p.trim())));
   // Other URIs (a remote's files) keep their form.
   if (REMOTE_URI.test(s)) return s;
   // VS Code logs a Windows file's URI path: /c:/repo/a.ts
@@ -152,36 +162,39 @@ function isAbsolutePath(p: string): boolean {
 }
 
 /** Windows paths (on a drive or a share) compare without case. */
-function caseKey(p: string, windows: boolean): string {
-  return windows ? p.toLowerCase() : p;
-}
-
-function isWindowsPath(p: string): boolean {
-  return /^(?:[A-Za-z]:|\/\/)/.test(p);
+function caseKey(p: string): string {
+  return /^(?:[A-Za-z]:|\/\/)/.test(p) ? p.toLowerCase() : p;
 }
 
 /** `file` inside the folder `root` (both normalized, absolute), relative to it; undefined outside it or for the folder
  *  itself. A whole-segment match, so `/home/dev team/a.ts` is not inside `/home/dev`. */
 function relativeTo(file: string, root: string): string | undefined {
-  const windows = isWindowsPath(root);
-  const folder = caseKey(root, windows).replace(/\/+$/, '');
-  if (folder === '' || !caseKey(file, windows).startsWith(`${folder}/`)) return undefined;
+  const folder = caseKey(root).replace(/\/+$/, '');
+  if (folder === '' || !caseKey(file).startsWith(`${folder}/`)) return undefined;
   return file.slice(folder.length + 1) || undefined;
 }
 
 function locateFile(entry: FileLabelInput): LocatedFile {
-  const path = normalizeFilePath(entry.file);
+  const logged = normalizeFilePath(entry.file);
   const root = entry.root ? normalizeFilePath(entry.root) : '';
-  const relative = !isAbsolutePath(path) ? path
-    : isAbsolutePath(root) ? relativeTo(path, root) : undefined;
-  if (relative === undefined) return { key: caseKey(path, isWindowsPath(path)), path };
-  return { key: `${entry.workspace ?? ''}\0${caseKey(relative, isWindowsPath(root))}`, relative, path };
+  const { workspace } = entry;
+  // Logged relative, with no folder to resolve it against: the workspace and the path name it.
+  if (!isAbsolutePath(logged) && !isAbsolutePath(root)) return { key: `${workspace ?? ''}\0${logged}`, relative: logged, path: logged, workspace };
+  const path = isAbsolutePath(logged) ? logged : normalizeFilePath(`${root}/${logged}`);
+  const relative = isAbsolutePath(root) ? relativeTo(path, root) : undefined;
+  return { key: caseKey(path), relative, path, workspace };
+}
+
+/** Another account's home in a WSL mount of a Windows drive (`/mnt/c/Users/alice`) or on a share named `home` or
+ *  `Users` (`//server/Users/alice`), which `hideOtherHomeAccount` doesn't cover. */
+function hideMountedHomeAccount(p: string): string {
+  return p.replace(/^((?:\/mnt\/[a-z]|\/\/[^/]+)\/(?:home|Users)\/)[^/]+(?=\/|$)/i, '$1…');
 }
 
 function fileLabel(file: LocatedFile, home: string): string {
   const account = accountName(home);
   if (file.relative !== undefined) return hideAccountName(file.relative, account);
-  return hideOtherHomeAccount(hideAccountName(normalizeSeparators(shortenHomePath(file.path, home)), account));
+  return hideMountedHomeAccount(hideOtherHomeAccount(hideAccountName(normalizeSeparators(shortenHomePath(file.path, home)), account)));
 }
 
 /**
@@ -194,31 +207,39 @@ export function fileDisplayPath(file: string, root: string | undefined, home: st
 }
 
 /**
- * The `limit` files logged most often, labelled by `fileDisplayPath`. A file counts once wherever it is logged from
- * (relative or absolute, `\\?\\` or file URI); in workspaces with the same name, the same relative path counts as one
- * file. Different files whose labels would be equal get their workspace's name in front (`api/src/app.ts`), then a
- * number.
+ * The `limit` files the most requests logged, labelled by `fileDisplayPath`. `requests` holds each request's files. A
+ * file counts once per request however it was logged (relative or absolute, `\\?\\` or a file URI), and once whichever
+ * workspace logged it; it is labelled inside a workspace folder when one of its sessions had it there. Different files
+ * whose labels would be equal get their workspace's name in front (`api/src/app.ts`), then a number.
  */
-export function rankFiles(occurrences: Iterable<FileLabelInput>, limit: number, home: string): { label: string; count: number }[] {
-  const counts = new Map<string, { file: LocatedFile; workspace?: string; count: number }>();
-  for (const entry of occurrences) {
-    const file = locateFile(entry);
-    const found = counts.get(file.key);
-    if (found) found.count++;
-    else counts.set(file.key, { file, workspace: entry.workspace, count: 1 });
+export function rankFiles(requests: Iterable<readonly FileLabelInput[]>, limit: number, home: string): { label: string; count: number }[] {
+  const counts = new Map<string, { file: LocatedFile; count: number }>();
+  for (const files of requests) {
+    const seen = new Set<string>();
+    for (const entry of files) {
+      const file = locateFile(entry);
+      if (seen.has(file.key)) continue;
+      seen.add(file.key);
+      const found = counts.get(file.key);
+      if (!found) counts.set(file.key, { file, count: 1 });
+      else {
+        found.count++;
+        if (found.file.relative === undefined && file.relative !== undefined) found.file = file;
+      }
+    }
   }
   const top = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit);
   const plain = top.map(t => fileLabel(t.file, home));
   const labels = plain.map((label, i) => {
-    const { file, workspace } = top[i];
+    const { file } = top[i];
     const shared = plain.some((other, j) => j !== i && other === label);
-    if (!shared || file.relative === undefined || !workspace) return label;
-    return `${displayFolderName(fileLabel(locateFile({ file: workspace }), home))}/${label}`;
+    if (!shared || file.relative === undefined || !file.workspace) return label;
+    return `${displayFolderName(fileLabel(locateFile({ file: file.workspace }), home))}/${label}`;
   });
-  const seen = new Map<string, number>();
+  const shown = new Map<string, number>();
   return labels.map((label, i) => {
-    const n = (seen.get(label) ?? 0) + 1;
-    seen.set(label, n);
+    const n = (shown.get(label) ?? 0) + 1;
+    shown.set(label, n);
     return { label: n > 1 ? `${label} (${n})` : label, count: top[i].count };
   });
 }

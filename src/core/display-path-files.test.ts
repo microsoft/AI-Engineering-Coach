@@ -4,9 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { fileDisplayPath, rankFiles } from './display-path';
+import { fileDisplayPath, rankFiles, type FileLabelInput } from './display-path';
 
 const WIN_HOME = 'C:\\Users\\dev';
+const perRequest = (files: FileLabelInput[]) => files.map(file => [file]);
 const POSIX_HOME = '/home/dev';
 
 describe('fileDisplayPath', () => {
@@ -45,7 +46,9 @@ describe('fileDisplayPath', () => {
   it('keeps a path that was logged relative to the workspace', () => {
     expect(fileDisplayPath('src/app.ts', undefined, POSIX_HOME)).toBe('src/app.ts');
     expect(fileDisplayPath('./src/./app.ts', '/home/dev/repo', POSIX_HOME)).toBe('src/app.ts');
-    expect(fileDisplayPath('..\\shared\\x.ts', 'C:\\Users\\dev\\repo', WIN_HOME)).toBe('../shared/x.ts');
+    expect(fileDisplayPath('..\\shared\\x.ts', undefined, WIN_HOME)).toBe('../shared/x.ts');
+    // Leaving the workspace folder: shown where it is.
+    expect(fileDisplayPath('..\\shared\\x.ts', 'C:\\Users\\dev\\repo', WIN_HOME)).toBe('~/shared/x.ts');
   });
 
 });
@@ -76,6 +79,19 @@ describe('fileDisplayPath privacy', () => {
     expect(fileDisplayPath('D:\\backup\\dev\\a.ts', undefined, WIN_HOME)).toBe('D:/backup/…/a.ts');
   });
 
+  it('hides other accounts in a WSL mount of a Windows drive and on a share named Users', () => {
+    expect(fileDisplayPath('/mnt/c/Users/alice/proj/a.ts', undefined, POSIX_HOME)).toBe('/mnt/c/Users/…/proj/a.ts');
+    expect(fileDisplayPath('\\\\server\\Users\\alice\\proj\\a.ts', undefined, WIN_HOME)).toBe('//server/Users/…/proj/a.ts');
+    expect(fileDisplayPath('\\\\wsl.localhost\\Ubuntu\\home\\alice\\a.ts', undefined, WIN_HOME)).toBe('//wsl.localhost/Ubuntu/home/…/a.ts');
+  });
+
+  it('keeps the host of a file URI, so it matches its UNC workspace folder', () => {
+    const root = '\\\\wsl.localhost\\Ubuntu\\home\\alice\\repo';
+    expect(fileDisplayPath('file://wsl.localhost/Ubuntu/home/alice/repo/src/a.ts', root, WIN_HOME)).toBe('src/a.ts');
+    expect(fileDisplayPath('file://wsl.localhost/Ubuntu/home/alice/x.ts', undefined, WIN_HOME)).toBe('//wsl.localhost/Ubuntu/home/…/x.ts');
+    expect(fileDisplayPath('file://localhost/home/dev/repo/a.ts', '/home/dev/repo', POSIX_HOME)).toBe('a.ts');
+  });
+
   it('never shows the home path or the account name', () => {
     const cases: [string, string | undefined, string][] = [
       ['C:\\Users\\dev\\repo\\a.ts', undefined, WIN_HOME], ['c:/users/dev/a.ts', 'D:\\other', WIN_HOME],
@@ -92,51 +108,64 @@ describe('fileDisplayPath privacy', () => {
 
 describe('rankFiles', () => {
   it('counts a file once whether it was logged relative, absolute or as a URI', () => {
-    expect(rankFiles([
+    expect(rankFiles(perRequest([
       { file: 'src/a.ts', root: '/srv/api', workspace: 'api' },
       { file: '/srv/api/src/a.ts', root: '/srv/api', workspace: 'api' },
       { file: 'file:///srv/api/src/a.ts', root: '/srv/api', workspace: 'api' },
       { file: '/srv/api/src/b.ts', root: '/srv/api', workspace: 'api' },
-    ], 5, POSIX_HOME)).toEqual([{ label: 'src/a.ts', count: 3 }, { label: 'src/b.ts', count: 1 }]);
+    ]), 5, POSIX_HOME)).toEqual([{ label: 'src/a.ts', count: 3 }, { label: 'src/b.ts', count: 1 }]);
   });
 
   it('keeps the most frequent files, in order, up to the limit', () => {
     const files = ['a', 'b', 'b', 'c', 'c', 'c'].map(name => ({ file: `/srv/api/${name}.ts`, root: '/srv/api', workspace: 'api' }));
-    expect(rankFiles(files, 2, POSIX_HOME)).toEqual([{ label: 'c.ts', count: 3 }, { label: 'b.ts', count: 2 }]);
+    expect(rankFiles(perRequest(files), 2, POSIX_HOME)).toEqual([{ label: 'c.ts', count: 3 }, { label: 'b.ts', count: 2 }]);
   });
 
   it('tells same-named files apart by their relative path', () => {
-    expect(rankFiles([
+    expect(rankFiles(perRequest([
       { file: 'C:\\Users\\dev\\api\\src\\a\\index.ts', root: 'C:\\Users\\dev\\api', workspace: 'api' },
       { file: 'C:\\Users\\dev\\api\\src\\b\\index.ts', root: 'C:\\Users\\dev\\api', workspace: 'api' },
-    ], 5, WIN_HOME).map(f => f.label)).toEqual(['src/a/index.ts', 'src/b/index.ts']);
+    ]), 5, WIN_HOME).map(f => f.label)).toEqual(['src/a/index.ts', 'src/b/index.ts']);
   });
 
   it('adds the workspace name when files of different workspaces share a relative path', () => {
-    expect(rankFiles([
+    expect(rankFiles(perRequest([
       { file: '/home/dev/api/src/app.ts', root: '/home/dev/api', workspace: 'api' },
       { file: '/home/dev/web/src/app.ts', root: '/home/dev/web', workspace: 'web' },
       { file: '/home/dev/web/src/web.ts', root: '/home/dev/web', workspace: 'web' },
-    ], 5, POSIX_HOME).map(f => f.label)).toEqual(['api/src/app.ts', 'web/src/app.ts', 'src/web.ts']);
+    ]), 5, POSIX_HOME).map(f => f.label)).toEqual(['api/src/app.ts', 'web/src/app.ts', 'src/web.ts']);
   });
 
   it('shows a workspace named by its path or the account name without either', () => {
-    expect(rankFiles([
+    expect(rankFiles(perRequest([
       { file: 'src/app.ts', workspace: 'C:\\Users\\dev\\api' },
       { file: 'src/app.ts', workspace: 'dev' },
-    ], 5, WIN_HOME).map(f => f.label)).toEqual(['api/src/app.ts', '…/src/app.ts']);
+    ]), 5, WIN_HOME).map(f => f.label)).toEqual(['api/src/app.ts', '…/src/app.ts']);
   });
 
-  it('counts one relative path in two checkouts of the same workspace as one file', () => {
-    expect(rankFiles([
-      { file: 'C:\\wt\\one\\src\\a.ts', root: '\\\\?\\C:\\wt\\one', workspace: 'api' },
-      { file: 'c:\\wt\\two\\SRC\\a.ts', root: 'C:\\wt\\two', workspace: 'api' },
-    ], 5, WIN_HOME)).toEqual([{ label: 'src/a.ts', count: 2 }]);
+});
+
+describe('rankFiles counting', () => {
+  it('counts a file once when another workspace references it, and labels it inside its own', () => {
+    expect(rankFiles(perRequest([
+      { file: '/home/dev/web/notes.md', root: '/home/dev/api', workspace: 'api' },
+      { file: 'notes.md', root: '/home/dev/web', workspace: 'web' },
+      { file: 'C:\\wt\\one\\src\\a.ts', root: '\\\\?\\C:\\wt\\one', workspace: 'one' },
+      { file: 'c:\\WT\\one\\SRC\\a.ts', root: 'D:\\other', workspace: 'other' },
+    ]), 5, POSIX_HOME)).toEqual([{ label: 'notes.md', count: 2 }, { label: 'src/a.ts', count: 2 }]);
+  });
+
+  it('counts a file once per request, however often the request logs it', () => {
+    expect(rankFiles([[
+      { file: '/c:/repo/src/a.ts', root: 'C:\\repo', workspace: 'repo' },
+      { file: 'C:\\repo\\src\\a.ts', root: 'C:\\repo', workspace: 'repo' },
+      { file: 'src/a.ts', root: 'C:\\repo', workspace: 'repo' },
+    ], [{ file: 'file:///C:/repo/src/a.ts', root: 'C:\\repo', workspace: 'repo' }]], 5, WIN_HOME)).toEqual([{ label: 'src/a.ts', count: 2 }]);
   });
 
   it('numbers files whose labels are still equal once names are hidden', () => {
-    expect(rankFiles([
+    expect(rankFiles(perRequest([
       { file: '/home/alice/x.ts' }, { file: '/home/bob/x.ts' },
-    ], 5, POSIX_HOME).map(f => f.label)).toEqual(['/home/…/x.ts', '/home/…/x.ts (2)']);
+    ]), 5, POSIX_HOME).map(f => f.label)).toEqual(['/home/…/x.ts', '/home/…/x.ts (2)']);
   });
 });
