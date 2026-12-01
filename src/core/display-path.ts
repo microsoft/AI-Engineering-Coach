@@ -137,13 +137,24 @@ function fileUriHost(p: string): string {
   return match[1].toLowerCase() === 'localhost' ? rest : `//${match[1]}${rest}`;
 }
 
+/** A remote URI (a remote's files) with its scheme and host in lower case and its path decoded and resolved. */
+function normalizeRemoteUri(s: string): string {
+  const [, scheme, authority, rest] = /^([a-z][\w+.-]+):\/\/([^/]*)(.*)$/i.exec(s) ?? ['', '', '', s];
+  const decode = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
+  return `${scheme.toLowerCase()}://${decode(authority).toLowerCase()}${resolveSegments(decode(rest) || '/')}`;
+}
+
 /** `p` with `/` separators; long-path, file-URI and `/C:/` forms decoded; `.`, `..` and repeated separators resolved. */
 function normalizeFilePath(p: string): string {
   let s = normalizeSeparators(decodeFileUri(fileUriHost(p.trim())));
-  // Other URIs (a remote's files) keep their form.
-  if (REMOTE_URI.test(s)) return s;
+  if (REMOTE_URI.test(s)) return normalizeRemoteUri(s);
   // VS Code logs a Windows file's URI path: /c:/repo/a.ts
   if (/^\/[A-Za-z]:(?:\/|$)/.test(s)) s = s.slice(1);
+  return resolveSegments(s);
+}
+
+/** `.`, `..` and repeated separators resolved in a `/`-separated path; `..` above an absolute path's root is dropped. */
+function resolveSegments(s: string): string {
   const lead = s.startsWith('//') ? '//' : s.startsWith('/') ? '/' : '';
   const absolute = lead !== '' || /^[A-Za-z]:/.test(s);
   const segments: string[] = [];
