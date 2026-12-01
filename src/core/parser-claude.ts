@@ -35,6 +35,7 @@ import { recordedInvestigation, recordedWebDomains } from './curiosity-activity'
 import { imageReferencesFromContent, type ImageReference, type ImageRequestMatch } from './image-data';
 import { ClaudeResponseAccumulator, type ClaudeRequestUsage } from './parser-claude-responses';
 import type { SessionSource } from './cache';
+import { deleteIfSame, setIfAbsent } from './parse-journal';
 import { forEachJsonlLine } from './parser-vscode-files';
 import { readClaudeCompaction, requestCompactionFields } from './agent-compaction';
 import { addTurnCompaction } from './cli-compaction';
@@ -1014,7 +1015,7 @@ function keepEachTurnOnce(
     result.sessions = result.sessions.filter(session => {
       const source = discovery.sessionSources.get(session);
       if (keepOwnedTurns(session, owners, source)) return true;
-      if (source && sessionSourceIndex?.get(session.sessionId) === source) sessionSourceIndex.delete(session.sessionId);
+      if (source && sessionSourceIndex) deleteIfSame(sessionSourceIndex, session.sessionId, source);
       return false;
     });
   }
@@ -1022,7 +1023,7 @@ function keepEachTurnOnce(
   for (const { sessions } of results) {
     for (const session of sessions) {
       const source = discovery.sessionSources.get(session);
-      if (source && !sessionSourceIndex?.has(session.sessionId)) sessionSourceIndex?.set(session.sessionId, source);
+      if (source && sessionSourceIndex) setIfAbsent(sessionSourceIndex, session.sessionId, source);
     }
   }
   return results.filter(result => result.sessions.length > 0);

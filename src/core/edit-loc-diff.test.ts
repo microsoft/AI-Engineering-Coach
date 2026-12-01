@@ -116,6 +116,26 @@ describe('applyTextEdits', () => {
     expect(applyTextEdits('a\nb\nc', edits)).toBe('A\nb\nC');
   });
 
+  it('preserves bottom-up order for insertions at the same offset and a replacement there', () => {
+    const insert = { startLineNumber: 1, startColumn: 2, endColumn: 2 };
+    expect(applyTextEdits('abc', [
+      { range: insert, text: '1' },
+      { range: { ...insert, endColumn: 3 }, text: 'B' },
+      { range: insert, text: '2' },
+      { text: '!' },
+    ])).toBe('a21Bc!');
+  });
+
+  it('consumes overlapping ranges from the edited suffix, even past its new end', () => {
+    const edit = (startColumn: number, endColumn: number, text: string) => ({
+      range: { startLineNumber: 1, startColumn, endColumn }, text,
+    });
+    const tail = [edit(7, 9, ''), edit(5, 6, 'XYZ')];
+    // abcdefgh -> abcdef -> abcdXYZf; the last edit ends inside XYZ or past f.
+    expect(applyTextEdits('abcdefgh', [...tail, edit(2, 6, 'R')])).toBe('aRYZf');
+    expect(applyTextEdits('abcdefgh', [edit(6, 9, ''), edit(4, 5, 'X'), edit(2, 9, 'R')])).toBe('aR');
+  });
+
   it('appends edits that have no range', () => {
     const out = applyTextEdits('abc', [{ text: 'def' }]);
     expect(out).toBe('abcdef');

@@ -97,6 +97,14 @@ describe('status card', () => {
     expect(text('loading-stat-sessions')).toBe('601');
   });
 
+  it('replaces the last workspace on the card with the pending external source', () => {
+    mountLoadingScreen(content, memoryStore(), 0);
+    recordLoadingProgress({ phase: 2, pct: 60, item: { ...cli(1, 1), kind: 'workspace' } }, 100);
+    recordLoadingProgress({ phase: 2, pct: 60, detail: 'Waiting for Claude Code' }, 200);
+    renderLoadingScreen(200);
+    expect(text('loading-phase-detail')).toBe('Waiting for Claude Code');
+  });
+
   it('keeps the shown percentage and stepper moving forward', () => {
     mountLoadingScreen(content, memoryStore(), 0);
     recordLoadingProgress({ phase: 3, pct: 82 }, 100);

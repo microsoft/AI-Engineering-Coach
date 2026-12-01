@@ -9,16 +9,18 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { Workspace } from './types';
-import { ParseContext, prefetchCache, stripSingleSession, maybeForceGc, recordFailedFile, resetParseWarnings, resetParseTiming, getParseTiming, getParseWarningCounts } from './parser-shared';
+import { ParseContext, prefetchCache, stripSingleSession, maybeForceGc, recordFailedFile, resetParseWarnings, resetParseTiming, getParseTiming, getParseWarningCounts, addParseTimingState, addParseWarningCounts, appendParseWarnings } from './parser-shared';
 import { LOAD_PHASES, phasePct, SLOW_ITEM_MS, type LoadItem, type LoadItemKind } from './load-phases';
 import { displayFolderName, hideAccountName, shortenHomePath } from './display-path';
-import { EditLocIndex } from './edit-loc-diff';
+import { EditLocIndex, replayEditLocOps } from './edit-loc-diff';
 import { getMemoryCache, setMemoryCache, computeDirMetasAsync, loadCacheData, saveCacheData, findStaleDirs, clearCache, stripSessionsForMemory } from './cache';
 import type { DirMetas, ParseResult, SessionSource } from './cache';
 import { findVsCodeDirs, scanVsCodeDirs, processWorkspaceEntry, processWorkspaceEntryAsync, harnessFromPath } from './parser-vscode';
 import { computeSessionTotals, createRunningTotals, type SessionTotals } from './session-totals';
 import { findXcodeDirs, parseXcodeDatabases, parseXcodeDatabasesAsync } from './parser-xcode';
-import { collectExternalHarnessesAsync, collectExternalHarnessesSync, EXTERNAL_HARNESS_SET } from './parser-harnesses';
+import { clearExternalSources, collectExternalHarnessesAsync, collectExternalHarnessesSync, EXTERNAL_HARNESS_NAMES, EXTERNAL_HARNESS_SET } from './parser-harnesses';
+import { replayMapOps } from './parse-journal';
+import type { ShardItem, ShardItemResult, ShardRunner } from './parse-shard';
 import { warnCore } from './log';
 import { runtimeDebug } from './runtime-debug';
 import { sortParseResult } from './parse-order';
@@ -719,6 +721,154 @@ async function processWorkspaces(
     `entryWallMs=${entryWallMs} totalMs=${Date.now() - tWorkList}`);
 }
 
+let coldParseRunner: ShardRunner | undefined;
+
+/** Lets the parse worker run the cold parse in parallel shards. Without a runner the cold parse
+ *  is serial. */
+export function setColdParseRunner(runner: ShardRunner | undefined): void {
+  coldParseRunner = runner;
+}
+
+/** The expected parse cost of each work item, from its file sizes. */
+async function workItemWeights(work: WorkspaceWorkItem[]): Promise<number[]> {
+  return Promise.all(work.map(async (item) => {
+    let weight = item.sessionTiles.reduce((sum, tile) => sum + tile.size, 0);
+    try {
+      weight += (await fs.promises.stat(path.join(item.logsDir, item.wsId, 'events.jsonl'))).size;
+    } catch { /* not a CLI session folder */ }
+    return weight;
+  }));
+}
+
+/** Harnesses go first: each one is a long item. */
+const HARNESS_ITEM_WEIGHT = Number.MAX_SAFE_INTEGER;
+
+function applyShardResult(ctx: ParseContext, result: ShardItemResult): void {
+  replayMapOps(ctx.workspaces, result.workspaceOps);
+  replayMapOps(ctx.sessionSourceIndex, result.sourceOps);
+  if (ctx.workspaceRoots) replayMapOps(ctx.workspaceRoots, result.rootOps);
+  replayEditLocOps(ctx.editLocIndex, result.editOps);
+  for (const session of result.sessions) ctx.sessions.push(session);
+  appendParseWarnings(result.warnings.warnings);
+  addParseTimingState(result.timing);
+}
+
+interface ColdParseInput {
+  entries: { logsDir: string; dirEntries: fs.Dirent[] }[];
+  totalDirs: number;
+  xcodeDirs: string[];
+}
+
+/** The parse items: the workspace folders in the serial order, then the external harnesses. */
+async function shardItemsFor(work: WorkspaceWorkItem[]): Promise<ShardItem[]> {
+  const weights = await workItemWeights(work);
+  const items: ShardItem[] = work.map(({ logsDir, wsId, harness }, index) => ({ kind: 'workspace', index, weight: weights[index], logsDir, wsId, harness }));
+  for (const [i, name] of EXTERNAL_HARNESS_NAMES.entries()) items.push({ kind: 'harness', index: work.length + i, weight: HARNESS_ITEM_WEIGHT, name });
+  return items;
+}
+
+/** Reports progress as parallel reads finish, independently of the serial replay. */
+function shardProgressReporter(work: WorkspaceWorkItem[], totalDirs: number, sessionsBefore: number, onProgress: ProgressCallback): (result: ShardItemResult) => void {
+  const arrivalEditLocIndex: EditLocIndex = new Map();
+  const running = createRunningTotals(arrivalEditLocIndex);
+  const pending = new Set(EXTERNAL_HARNESS_NAMES);
+  const totalItems = work.length + pending.size;
+  const waiting = () => `Waiting for ${[...pending].join(', ')}`;
+  let sessionCount = sessionsBefore;
+  let processed = 0;
+  let completed = 0;
+  return (result) => {
+    sessionCount += result.sessions.length;
+    const progress = { phase: 2, pct: pct(2, ++completed / totalItems), sessions: sessionCount };
+    if (result.index >= work.length) {
+      const name = EXTERNAL_HARNESS_NAMES[result.index - work.length];
+      pending.delete(name);
+      onProgress({ ...progress, detail: `Scanned ${name}${pending.size ? `. ${waiting()}` : ''}` });
+      return;
+    }
+    replayEditLocOps(arrivalEditLocIndex, result.editOps);
+    for (const session of result.sessions) running.add(session);
+    processed++;
+    const item = loadItem('workspace', { index: processed, total: totalDirs }, result.displaySource, {
+      ms: result.ms,
+      sessions: result.sessions.length,
+      skipped: result.failed || result.warnings.failedFiles > 0,
+    });
+    onProgress({
+      ...progress,
+      detail: itemDetail(item, result.ms > 2000 ? ` (${(result.ms / 1000).toFixed(1)}s)` : ''),
+      ...running.snapshot(),
+      workspaceDone: work[result.index].workspaceKey,
+      item,
+    });
+    if (processed === work.length && pending.size) onProgress({ ...progress, detail: waiting() });
+  };
+}
+
+/** The cold parse of the workspace folders, Xcode and the external harnesses, with the folders
+ *  and harnesses parsed in parallel shards. The results are applied in the serial parse order,
+ *  so the parse result is the same as the serial parse makes. */
+async function parseColdInShards(input: ColdParseInput, ctx: ParseContext, runner: ShardRunner, onProgress?: ProgressCallback): Promise<void> {
+  const tWorkList = Date.now();
+  const work = await buildWorkspaceWorkList(input.entries);
+  const planItems = buildWorkspacePlan(work);
+  if (onProgress) {
+    const sources = [...(work.length ? [`${work.length} workspace folders`] : []), ...EXTERNAL_HARNESS_NAMES];
+    onProgress({
+      phase: 2,
+      detail: `Scanning ${sources.join(', ')}`,
+      pct: pct(2, 0),
+      sessions: ctx.sessions.length,
+      workspacePlan: planItems.length ? planItems : undefined,
+    });
+    await yieldToLoop();
+  }
+  const items = await shardItemsFor(work);
+  const workListMs = Date.now() - tWorkList;
+
+  const results = new Array<ShardItemResult | undefined>(items.length);
+  // Progress totals use the edit tallies in arrival order. The result uses the serial order.
+  const reportResult = onProgress ? shardProgressReporter(work, input.totalDirs, ctx.sessions.length, onProgress) : undefined;
+  const tShards = Date.now();
+  await runner(items, (result) => {
+    results[result.index] = result;
+    addParseWarningCounts(result.warnings);
+    reportResult?.(result);
+  });
+  const shardMs = Date.now() - tShards;
+
+  const tApply = Date.now();
+  const resultAt = (index: number): ShardItemResult => {
+    const result = results[index];
+    if (!result) throw new Error(`parse shard result ${index} is missing`);
+    return result;
+  };
+  for (let i = 0; i < work.length; i++) applyShardResult(ctx, resultAt(i));
+  const external = EXTERNAL_HARNESS_NAMES.map((_, i) => resultAt(work.length + i));
+  // Xcode runs before the external results are applied, but their sessions were already reported.
+  const onXcodeProgress = onProgress && ((p: LoadProgress) => onProgress({
+    ...p, sessions: ctx.sessions.length + external.reduce((sum, result) => sum + result.sessions.length, 0),
+  }));
+  await collectXcode(input.xcodeDirs, ctx.workspaces, ctx.sessions, ctx.editLocIndex, onXcodeProgress, ctx.sessionSourceIndex);
+  clearExternalSources(ctx.sessionSourceIndex);
+  for (const result of external) applyShardResult(ctx, result);
+  const slowest = results.filter((r): r is ShardItemResult => !!r).sort((x, y) => y.ms - x.ms).slice(0, 5)
+    .map(r => `${r.index}:${r.ms}`).join(',');
+  runtimeDebug('parser', 'phase2-attribution',
+    `mode=shards workspaces=${work.length} workListMs=${workListMs} shardMs=${shardMs} applyMs=${Date.now() - tApply} totalMs=${Date.now() - tWorkList} slowest=${slowest}`);
+}
+
+/** The cold parse of all sources: in shards when the parse worker set a runner, else serially. */
+async function parseColdSources(input: ColdParseInput, ctx: ParseContext, onProgress?: ProgressCallback): Promise<void> {
+  if (coldParseRunner) {
+    await parseColdInShards(input, ctx, coldParseRunner, onProgress);
+    return;
+  }
+  await processWorkspaces(input.entries, input.totalDirs, ctx, onProgress);
+  await collectXcode(input.xcodeDirs, ctx.workspaces, ctx.sessions, ctx.editLocIndex, onProgress, ctx.sessionSourceIndex);
+  await collectExternalHarnesses(ctx.workspaces, ctx.sessions, ctx.editLocIndex, onProgress, ctx.sessionSourceIndex);
+}
+
 async function collectXcode(
   xcodeDirs: string[],
   workspaces: Map<string, Workspace>,
@@ -947,10 +1097,7 @@ export async function parseAllLogsAsyncDetailed(
   const { vsCodeDirs, xcodeDirs } = partitionDirs(logsDirs);
   const { entries, totalDirs } = scanVsCodeDirs(vsCodeDirs);
 
-  await processWorkspaces(entries, totalDirs, ctx, onProgress);
-
-  await collectXcode(xcodeDirs, workspaces, sessions, editLocIndex, onProgress, sessionSourceIndex);
-  await collectExternalHarnesses(workspaces, sessions, editLocIndex, onProgress, sessionSourceIndex);
+  await parseColdSources({ entries, totalDirs, xcodeDirs }, ctx, onProgress);
 
   const result: ParseResult = { workspaces, sessions, editLocIndex, sessionSourceIndex };
   sortParseResult(result);

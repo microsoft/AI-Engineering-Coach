@@ -161,6 +161,40 @@ export function resetParseWarnings(): void {
   skippedLineCount = 0;
 }
 
+/** The warnings recorded for one unit of parse work, so another process can merge them. */
+export interface ParseWarningState {
+  warnings: ParseWarning[];
+  failedFiles: number;
+  skippedLines: number;
+}
+
+/** Returns all warning state and clears it. */
+export function takeParseWarningState(): ParseWarningState {
+  const state = { warnings: parseWarnings.slice(), failedFiles: failedFileCount, skippedLines: skippedLineCount };
+  resetParseWarnings();
+  return state;
+}
+
+/** Adds failed-file and skipped-line counts. Counts do not depend on order. */
+export function addParseWarningCounts(state: Pick<ParseWarningState, 'failedFiles' | 'skippedLines'>): void {
+  failedFileCount += state.failedFiles;
+  skippedLineCount += state.skippedLines;
+}
+
+/** Appends failed-file details up to the cap. Call in parse order to keep the same list as a serial parse. */
+export function appendParseWarnings(warnings: readonly ParseWarning[]): void {
+  for (const warning of warnings) {
+    if (parseWarnings.length >= MAX_PARSE_WARNINGS) return;
+    parseWarnings.push(warning);
+  }
+}
+
+/** Restores state that `takeParseWarningState` returned. */
+export function restoreParseWarningState(state: ParseWarningState): void {
+  addParseWarningCounts(state);
+  appendParseWarnings(state.warnings);
+}
+
 /* ---- Transient-memory guard (issue #106) ----
  * The parse worker runs inside Electron's embedded V8, whose allocator hard-aborts the process
  * (exit 0xE0000008, no stderr, no Node report) once RSS approaches ~2 GB — well below the V8
@@ -229,6 +263,23 @@ export function resetParseTiming(): void {
 /** Snapshot the current sub-phase counters for logging. */
 export function getParseTiming(): ParseTiming {
   return { ...parseTiming };
+}
+
+/** Returns the sub-phase counters and resets them. */
+export function takeParseTiming(): ParseTiming {
+  const timing = getParseTiming();
+  resetParseTiming();
+  return timing;
+}
+
+/** Adds counters from another unit of parse work. */
+export function addParseTimingState(timing: ParseTiming): void {
+  parseTiming.chatMs += timing.chatMs;
+  parseTiming.editMs += timing.editMs;
+  parseTiming.cliMs += timing.cliMs;
+  parseTiming.chatFiles += timing.chatFiles;
+  parseTiming.editFiles += timing.editFiles;
+  parseTiming.forcedGc += timing.forcedGc;
 }
 
 export const CODE_BLOCK_RE = /```(\w+)?\n([\s\S]*?)```/g;

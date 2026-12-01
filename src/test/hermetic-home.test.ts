@@ -30,6 +30,9 @@ function isInsideTempDir(p: string): boolean {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
+/** Production variables that never hold a path. */
+const NON_PATH_ENV_VARS = new Set(['AEC_PARSE_SHARDS']);
+
 /** Names of the environment variables that production code (src/, minus tests) reads. */
 function productionEnvVars(): string[] {
   const names = new Set<string>();
@@ -76,6 +79,7 @@ describe('hermetic test home', () => {
     expect(names).toEqual(expect.arrayContaining(['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'XDG_DATA_HOME']));
 
     const leaked = names.filter(name => {
+      if (NON_PATH_ENV_VARS.has(name)) return false;
       const value = process.env[name];
       return !value || !isInsideTempDir(value);
     });
