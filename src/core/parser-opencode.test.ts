@@ -5,15 +5,15 @@
 
 /* Tests for the OpenCode parser — verifies that assistant messages with
  * `tokens: {input:0, output:0}` (tool-only / cached continuation steps)
- * are recorded as data (zero tokens), not flagged as missing. */
+ * are recorded as data (zero tokens), not flagged as missing.
+ * Database reader tests live in parser-opencode-v1.test.ts and parser-opencode-v2.test.ts. */
 
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { DatabaseSync } from 'node:sqlite';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EditLocIndex } from './edit-loc-diff';
-import { parseOpenCodeSessions } from './parser-opencode';
+import { findOpenCodeDirs, parseOpenCodeSessions } from './parser-opencode';
 
 function withStorage(
   rawSession: object,
@@ -47,9 +47,21 @@ function withStorage(
   try { run(storageDir); } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
-function sqlString(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
+describe('findOpenCodeDirs', () => {
+  it('returns an empty array when HOME has no V2 databases or legacy storage', () => {
+    const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-empty-home-'));
+    vi.stubEnv('HOME', emptyHome);
+    vi.stubEnv('USERPROFILE', emptyHome);
+    vi.stubEnv('XDG_DATA_HOME', emptyHome);
+    vi.stubEnv('LOCALAPPDATA', emptyHome);
+    try {
+      expect(findOpenCodeDirs()).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(emptyHome, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('parseOpenCodeSessions', () => {
   it('ends a turn’s agent time at its last assistant message', () => {
@@ -73,47 +85,6 @@ describe('parseOpenCodeSessions', () => {
     ], storageDir => {
       expect(parseOpenCodeSessions(storageDir)[0].requests.map(r => r.totalElapsed)).toEqual([8_000, 3_000]);
     });
-  });
-
-  it('parses current opencode.db session, message, and diff data', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-db-test-'));
-    const dbPath = path.join(root, 'opencode.db');
-    const userData = JSON.stringify({
-      role: 'user',
-      summary: {
-        title: 'update code',
-        diffs: [{ file: 'src/app.ts', additions: 4, deletions: 2, status: 'modified' }],
-      },
-    });
-    const assistantData = JSON.stringify({
-      role: 'assistant',
-      parentID: 'msg_user',
-      modelID: 'claude-sonnet-4',
-      tokens: { input: 100, output: 20 },
-    });
-    const sql = [
-      'CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, directory TEXT, title TEXT, slug TEXT, time_created INTEGER, time_updated INTEGER);',
-      'CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);',
-      'CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);',
-      `INSERT INTO session VALUES ('ses_test', 'project', '/Users/me/proj', 'Project', 'project', 1700000000000, 1700000002000);`,
-      `INSERT INTO message VALUES ('msg_user', 'ses_test', 1700000000000, 1700000000000, ${sqlString(userData)});`,
-      `INSERT INTO message VALUES ('msg_assistant', 'ses_test', 1700000001000, 1700000002000, ${sqlString(assistantData)});`,
-    ].join('\n');
-
-    try {
-      const database = new DatabaseSync(dbPath);
-      database.exec(sql);
-      database.close();
-      const editLocIndex: EditLocIndex = new Map();
-      const sessions = parseOpenCodeSessions(dbPath, editLocIndex);
-
-      expect(sessions).toHaveLength(1);
-      expect(sessions[0].requests[0].messageText).toBe('update code');
-      expect(sessions[0].requests[0].editedFiles).toEqual(['src/app.ts']);
-      expect(editLocIndex.get('msg_user')?.get('src/app.ts')).toEqual({ added: 4, removed: 2 });
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
   });
 
   it('uses current per-turn summary diffs for exact added and removed LoC', () => {
@@ -223,10 +194,7 @@ describe('parseOpenCodeSessions', () => {
           summary: { title: 'edit then revert', diffs: [] },
         },
         {
-          id: 'a1',
-          sessionID: 'sess-reverted',
-          role: 'assistant',
-          parentID: 'u1',
+          id: 'a1', sessionID: 'sess-reverted', role: 'assistant', parentID: 'u1',
           time: { created: 1700000001000, completed: 1700000002000 },
           modelID: 'claude-sonnet-4',
           tokens: { input: 100, output: 20 },
@@ -382,6 +350,20 @@ describe('parseOpenCodeSessions', () => {
         expect(sessions).toHaveLength(1);
         expect(sessions[0].requests[0].promptTokens).toBeNull();
         expect(sessions[0].requests[0].completionTokens).toBeNull();
+      },
+    );
+  });
+
+  it('scrubs the display name at set time, like the CLI workspace-meta path', () => {
+    // The title is not the first prompt, so it is kept as the display name — with its link redacted.
+    withStorage(
+      { id: 'sess-scrub', directory: '/repo', title: 'See https://example.com/docs for setup', time: { created: 1700000000000 } },
+      [
+        { id: 'u1', sessionID: 'sess-scrub', role: 'user', time: { created: 1700000000000 }, summary: { title: 'Fix the login bug' } },
+        { id: 'a1', sessionID: 'sess-scrub', role: 'assistant', parentID: 'u1', time: { created: 1700000001000, completed: 1700000002000 } },
+      ],
+      (storageDir) => {
+        expect(parseOpenCodeSessions(storageDir)[0].displayName).toBe('See [link] for setup');
       },
     );
   });

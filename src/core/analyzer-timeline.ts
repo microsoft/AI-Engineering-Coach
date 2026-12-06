@@ -27,11 +27,12 @@ export function turnSender(kind: NonHumanKind | undefined): TurnSender {
   return 'other';
 }
 
-/** Tools that launch a sub-agent: Claude Code's `Agent` (`Task` before), each running in a sidechain transcript, and
- *  Codex's `spawn_agent` (a child thread). */
+/** Tools that launch a sub-agent: Claude Code's `Agent` (`Task` before), each running in a sidechain transcript,
+ *  Codex's `spawn_agent` (a child thread), and OpenCode's `task` and `subagent` (a child session). */
 const SUBAGENT_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
   Claude: new Set(['Agent', 'Task']),
   Codex: new Set(['spawn_agent']),
+  OpenCode: new Set(['task', 'subagent']),
 };
 
 function subagentLaunches(r: SessionRequest): number {
