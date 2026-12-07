@@ -39,6 +39,11 @@ interface CompactionMark {
   trigger?: CacheBreak['compactionTrigger'];
 }
 
+interface SignalMark {
+  signal: 'mode-change' | 'resume';
+  at: number | null;
+}
+
 const MAX_SEGMENTS = 6;
 const SEGMENT_NAME_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -154,10 +159,10 @@ function expiredBefore(previous: CliModelCall, call: CliModelCall): boolean | nu
   return call.startTs > previous.cacheExpiresAt;
 }
 
-/** The compaction event was logged before `call` started: a call's prompt is built when it starts, and its record
+/** The event was logged before `call` started: a call's prompt is built when it starts, and its record
  *  is logged when it finishes, so a call already running when a compaction completed didn't see the rewrite. An
  *  unknown time counts as before. */
-function loggedBefore(mark: CompactionMark, call: CliModelCall): boolean {
+function loggedBefore(mark: { at: number | null }, call: CliModelCall): boolean {
   return mark.at == null || call.startTs == null || mark.at <= call.startTs;
 }
 
@@ -196,6 +201,7 @@ export class CliCacheTracker {
   /** A main-agent call has reported its cache, so the session has cache data. */
   private sawMain = false;
   private readonly signals = new Set<Signal>();
+  private signalMarks: SignalMark[] = [];
   /** Successful compactions that no main-agent call has started after yet: each rewrote the context for the next
    *  call that started after it. */
   private completedCompactions: CompactionMark[] = [];
@@ -232,6 +238,7 @@ export class CliCacheTracker {
     const cost = callCost(sample);
     const previous = this.previous;
     const compaction = this.takeCompactions(call);
+    this.takeSignals(call);
     if (!this.sawMain) {
       // Cache data starts here. Its misses are the session's start only on the first main-agent call: after
       // calls that didn't report their cache, nothing says what this call could have reused.
@@ -258,6 +265,12 @@ export class CliCacheTracker {
     if (startedOnly) this.signals.add('compaction');
     const trigger = completed.reduce<CacheBreak['compactionTrigger']>((last, mark) => mark.trigger ?? last, undefined);
     return { trigger, startedOnly };
+  }
+
+  private takeSignals(call: CliModelCall): void {
+    const taken = this.signalMarks.filter(mark => loggedBefore(mark, call));
+    this.signalMarks = this.signalMarks.filter(mark => !taken.includes(mark));
+    for (const mark of taken) this.signals.add(mark.signal);
   }
 
   /** The break, or `null` when the session's list of breaks is full. */
@@ -326,8 +339,8 @@ export class CliCacheTracker {
     });
   }
 
-  onSignal(signal: 'mode-change' | 'resume'): void {
-    this.signals.add(signal);
+  onSignal(signal: SignalMark['signal'], at: number | null): void {
+    this.signalMarks.push({ signal, at });
   }
 
   /** A main-agent `promptCacheBreakState` entry and its active model's state. Hash changes between two

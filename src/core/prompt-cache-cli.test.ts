@@ -583,6 +583,94 @@ describe('Copilot CLI cache breaks of calls logged after a compaction event', ()
   });
 });
 
+function issueTime(clock: string): string {
+  return `2026-11-01T09:${clock}.000Z`;
+}
+
+function issueCall(logged: string, o: { initiator: string; input: number; expires: string; duration: number }): Record<string, unknown> {
+  return {
+    type: 'session.usage_record',
+    timestamp: issueTime(logged),
+    data: { usage: { model: 'claude-opus-4.7', initiator: o.initiator, interactionType: 'conversation-agent', reasoningEffort: 'high', inputTokens: o.input, cacheReadTokens: 0, cacheWriteTokens: o.input, cacheDetailsReported: true, cacheTtlSeconds: 300, cacheExpiresAt: issueTime(o.expires), duration: o.duration, availableToolCount: 10, toolTokenCount: 1000 } },
+  };
+}
+
+describe('Copilot CLI cache breaks of calls logged after a mode switch or resume', () => {
+  it.each([
+    ['session.mode_changed', 'mode-change'],
+    ['session.resume', 'resume'],
+  ])('give %s to the first call that started after it, not one that was running', (type, cause) => {
+    const session = parse([
+      { type: 'session.start', timestamp: issueTime('00:00'), data: { sessionId: 'repro', startTime: issueTime('00:00'), selectedModel: 'claude-opus-4.7' } },
+      { type: 'user.message', id: 'u1', timestamp: issueTime('00:00'), data: { content: 'first prompt' } },
+      issueCall('00:10', { initiator: 'user', input: 300_000, expires: '05:05', duration: 5_000 }),
+      { type: 'user.message', id: 'u2', timestamp: issueTime('01:00'), data: { content: 'second prompt' } },
+      { type, timestamp: issueTime('01:10'), data: {} },
+      issueCall('01:30', { initiator: 'user', input: 301_000, expires: '06:00', duration: 30_000 }),
+      issueCall('02:00', { initiator: 'agent', input: 302_000, expires: '06:40', duration: 20_000 }),
+    ]);
+    expect(breaksOf(session).map(brk => [brk.callIndex, brk.causes, brk.confidence])).toEqual([
+      [1, [], 'unattributed'],
+      [2, [cause], 'logged'],
+    ]);
+  });
+
+  it('give a switch logged before a call starts to that call', () => {
+    const session = parse([
+      START,
+      user('u1', 0),
+      call(1, { input: 300_000, read: 0 }),
+      { type: 'session.mode_changed', timestamp: iso(20), data: {} },
+      call(30, { input: 301_000, read: 0, duration: 10 }),
+      call(60, { input: 302_000, read: 0 }),
+    ]);
+    expect(breaksOf(session).map(brk => brk.causes)).toEqual([['mode-change'], []]);
+  });
+
+  it('give every switch and resume logged before a call starts to that call, and none after the last call', () => {
+    const session = parse([
+      START,
+      user('u1', 0),
+      { type: 'session.mode_changed', timestamp: iso(0), data: {} },
+      call(1, { input: 300_000, read: 0 }),
+      { type: 'session.mode_changed', timestamp: iso(10), data: {} },
+      { type: 'session.resume', timestamp: iso(15), data: {} },
+      { type: 'session.mode_changed', timestamp: iso(20), data: {} },
+      call(25, { input: 40_000, read: 0, subagent: true, duration: 10 }),
+      call(30, { input: 301_000, read: 0 }),
+      { type: 'session.resume', timestamp: iso(70), data: {} },
+    ]);
+    expect(breaksOf(session).map(brk => brk.causes)).toEqual([['mode-change', 'resume']]);
+  });
+});
+
+describe('Copilot CLI mode switches and resumes without a time', () => {
+  it('go to the next call in log order when the switch has no time', () => {
+    const session = parse([
+      START,
+      user('u1', 0),
+      call(1, { input: 300_000, read: 0 }),
+      { type: 'session.mode_changed', data: {} },
+      call(30, { input: 301_000, read: 0, duration: 10 }),
+      call(60, { input: 302_000, read: 0 }),
+    ]);
+    expect(breaksOf(session).map(brk => brk.causes)).toEqual([['mode-change'], []]);
+  });
+
+  it('go to the next call in log order when the call has no time', () => {
+    const { timestamp: _timestamp, ...callRecord } = call(30, { input: 301_000, read: 0, duration: 10 });
+    const session = parse([
+      START,
+      user('u1', 0),
+      call(1, { input: 300_000, read: 0 }),
+      { type: 'session.resume', timestamp: iso(35), data: {} },
+      callRecord,
+      call(60, { input: 302_000, read: 0 }),
+    ]);
+    expect(breaksOf(session).map(brk => brk.causes)).toEqual([['resume'], []]);
+  });
+});
+
 describe('Copilot CLI cache breaks from setting changes', () => {
   it('attributes model switches, marking those made by automatic model selection', () => {
     const session = parse([
