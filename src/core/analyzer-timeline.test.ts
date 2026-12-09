@@ -144,7 +144,8 @@ describe('TimelineAnalyzer', () => {
     it('counts the sub-agent launches each harness records', () => {
       const claude = makeSession({ harness: 'Claude', requests: [makeRequest({ timestamp: at(9), agentName: 'Claude', toolsUsed: ['Agent', 'Read', 'Task'] })] });
       const codex = makeSession({ harness: 'Codex', requests: [makeRequest({ timestamp: at(10), agentName: 'Codex', toolsUsed: ['spawn_agent', 'wait_agent', 'shell'] })] });
-      expect(createAnalyzer([claude, codex]).getTimelineData(undefined, ctx).sessions.map(s => s.turns[0].sub)).toEqual([2, 1]);
+      const opencode = makeSession({ harness: 'OpenCode', requests: [makeRequest({ timestamp: at(11), agentName: 'OpenCode', toolsUsed: ['task', 'subagent', 'read'] })] });
+      expect(createAnalyzer([claude, codex, opencode]).getTimelineData(undefined, ctx).sessions.map(s => s.turns[0].sub)).toEqual([2, 1, 2]);
     });
 
     it('keeps every member of a shown family, also one the harness filter hides, as context', () => {
