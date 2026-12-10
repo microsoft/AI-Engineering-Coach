@@ -4,7 +4,7 @@ name: Context Engineering Gaps
 group: prompt-quality
 severity: medium
 scope: both
-version: 2
+version: 3
 tags: [context, agents, skills, mcp, instructions]
 thresholds:
   minReqs: 30
@@ -30,9 +30,7 @@ scan: requests
 match: true
 aggregate: count
 reqCount: count
-hasSubAgents: someWhere(allReqs, "agentName", "!=", "") AND \
-  someWhere(allReqs, "agentName", "!=", "copilot") AND \
-  someWhere(allReqs, "agentMode", "agent")
+hasSubAgents: usesCustomAgent(allReqs)
 hasSkills: flatCount(allReqs, "skillsUsed") > 0
 hasMcp: flatSomeWhere(allReqs, "toolsUsed", ".", "mcp_", "startsWith")
 fileRefRate: countWhere(allReqs, "referencedFiles.length", ">", 0) / reqCount
@@ -53,6 +51,7 @@ severity: gapCount >= 4
 
 # Tests
 ```test
+{harness: "GitHub Copilot CLI", agentName: "GitHub Copilot CLI", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered
 {harness: "Local Agent"} -> triggered
 {harness: "Claude"} -> triggered
 {harness: "Local Agent", agentName: "reviewer", agentMode: "agent", skillsUsed: ["pdf"], toolsUsed: ["mcp_github_search"], referencedFiles: ["src/app.ts"]} -> triggered

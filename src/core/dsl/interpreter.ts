@@ -66,6 +66,7 @@
  *   - mdRatioByWorkspace(sessions, minLoc, docLangs) markdown ratio per workspace
  *   - devcontainerStats(sessions, reqs) devcontainer usage stats
  *   - contextGapCount(reqs) context engineering gap analysis
+ *   - usesCustomAgent(reqs) whether any request used a custom agent
  *   - yoloStats(reqs) yolo-mode tool confirmation stats
  *   - reasoningEffortStats(reqs, premiumLevel) ratio of high/max effort use
  *   - instructionBloatStats(sessions, maxBytes) custom-instructions size analysis
@@ -633,16 +634,25 @@ function computeDevcontainerStats(
 
 /* ── Context engineering gaps ── */
 
+/** The CLI/App parser fills `agentName` with the harness name, which names no agent. */
+const HARNESS_AGENT_NAME = /^GitHub Copilot (CLI|App)$/;
+
+/** Whether one request ran a custom sub-agent, or itself ran in agent mode under an agent name. */
+function usesCustomAgent(reqs: Record<string, unknown>[]): boolean {
+  return reqs.some(r => {
+    const runs = r.subagentRuns;
+    if (Array.isArray(runs) && runs.some((run: Record<string, unknown>) => run.agentType === 'custom')) return true;
+    const name = asStr(r.agentName);
+    return name !== '' && name !== 'copilot' && !HARNESS_AGENT_NAME.test(name) && asStr(r.agentMode) === 'agent';
+  });
+}
+
 function computeContextGaps(reqs: Record<string, unknown>[]): { gapCount: number; gaps: string[]; reqCount: number } {
   const gaps: string[] = [];
   const total = reqs.length;
 
   // 1. Sub-agent / multi-agent usage
-  const hasSubAgents = reqs.some(r => {
-    const name = asStr(r.agentName);
-    return name && name !== 'copilot' && asStr(r.agentMode) === 'agent';
-  });
-  if (!hasSubAgents) gaps.push('No sub-agent usage detected');
+  if (!usesCustomAgent(reqs)) gaps.push('No sub-agent usage detected');
 
   // 2. Skills usage
   const hasSkills = reqs.some(r => {
@@ -1602,6 +1612,12 @@ const CALL_DISPATCH: Record<string, (argNodes: ASTNode[], ctx: Record<string, un
       const reqs = evaluate(argNodes[1], ctx);
       if (!Array.isArray(sessions) || !Array.isArray(reqs)) return { terminalReqs: 0, vscodeReqs: 0, sandboxedTerminalReqs: 0, totalTerminalReqs: 0, terminalRate: 0 };
       return computeDevcontainerStats(sessions as Record<string, unknown>[], reqs as Record<string, unknown>[]);
+    }
+  },
+  'usesCustomAgent': (argNodes: ASTNode[], ctx: Record<string, unknown>) => {
+    {
+      const reqs = evaluate(argNodes[0], ctx);
+      return Array.isArray(reqs) && usesCustomAgent(reqs as Record<string, unknown>[]);
     }
   },
   'contextGapCount': (argNodes: ASTNode[], ctx: Record<string, unknown>) => {
