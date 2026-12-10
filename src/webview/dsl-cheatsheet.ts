@@ -92,6 +92,7 @@ creationDate, lastMessageDate
 - duplicateGroups(reqs, minKeyLen, minCount) -> {totalDupes, distinctCount}
 - profanityMatches(reqs) -> {count, total, flaggedWords}
 - contextGapCount(reqs) -> {gapCount, gaps[], reqCount}
+- usesCustomAgent(reqs) - true if any request ran a custom agent or custom sub-agent
 - modelStats(reqs) -> {topModel, topCount, topShare, modelCount, total}
 - flowScoreStats(sessions, minReqs, rapidMs) -> {fragmentedDays, totalDays, avgScore, lowScoreRate} (turns the user typed; a gap runs from the end of the assistant's work)
 - adjacentPairCount(sessions, minLoc, maxGapMs) -> {count, avgLoc, avgGap} (the next turn must be one the user typed)

@@ -145,6 +145,33 @@ describe('context-engineering-gaps', () => {
     expect(detect(sessions, 'context-engineering-gaps')?.description).toContain('1 of 5 context engineering signals missing');
   });
 
+  it('does not count the CLI/App harness name as a custom agent', () => {
+    for (const harness of ['GitHub Copilot CLI', 'GitHub Copilot App']) {
+      const plain = requests(40, { ...wellEquipped, agentName: harness });
+      const sessions = [session(harness, plain)];
+      expect(detect(sessions, 'context-engineering-gaps')?.description).toContain('1 of 4 context engineering signals missing');
+      expect(evaluateExpression('contextGapCount(allReqs)', { allReqs: plain })).toMatchObject({ gapCount: 1 });
+    }
+  });
+
+  it('counts a custom sub-agent run, but not a built-in one', () => {
+    const run = (agentType: 'custom' | 'explore') => ({ agentType, model: '', mode: null, totalTokens: 0, toolCalls: 0, durationMs: 0, cancelled: false });
+    const cli = { ...wellEquipped, agentName: 'GitHub Copilot CLI' };
+    const withRun = (agentType: 'custom' | 'explore') =>
+      [session('GitHub Copilot CLI', [...requests(39, cli), ...requests(1, { ...cli, subagentRuns: [run(agentType)] })])];
+
+    expect(detect(withRun('custom'), 'context-engineering-gaps')).toBeUndefined();
+    expect(emission(withRun('explore'), 'context-engineering-gaps')).toMatchObject({ count: 1, total: 4 });
+  });
+
+  it('needs the agent name and agent mode on the same request', () => {
+    const sessions = [session('Local Agent', [
+      ...requests(20, { ...wellEquipped, agentName: '', agentMode: 'agent', customInstructions: ['AGENTS.md'] }),
+      ...requests(20, { ...wellEquipped, agentName: 'reviewer', agentMode: 'ask', customInstructions: ['AGENTS.md'] }),
+    ])];
+    expect(emission(sessions, 'context-engineering-gaps')).toMatchObject({ count: 1, total: 5 });
+  });
+
   it('agrees with contextGapCount on the custom-instructions signal', () => {
     const rows = (harness: string, overrides: Partial<SessionRequest> = {}) =>
       requests(40, { ...wellEquipped, ...overrides }).map(request => ({ ...request, harness }));
