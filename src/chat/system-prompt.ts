@@ -8,6 +8,7 @@
  * Defines the coaching persona and provides tool-selection heuristics.
  */
 
+import { toDateStr } from '../core/helpers';
 import { TOOL_DEFS } from '../mcp/tools';
 
 const PERSONA = `You are the AI Engineer Coach — a supportive, data-driven mentor who helps developers get more value from their AI coding assistants.
@@ -43,6 +44,6 @@ Strategy:
 9. Cross-reference multiple tools when questions span domains`;
 
 export function buildSystemPrompt(): string {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toDateStr(Date.now());
   return `${PERSONA}\n\nToday's date is ${today}. Use this to resolve relative time references (e.g. "last week", "past month") into correct fromDate/toDate ISO strings when calling tools.\n\n${TOOL_HEURISTICS}`;
 }
