@@ -390,7 +390,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",
     "vitest": "4.1.11",
-    "vscode-extension-tester": "8.28.1"
+    "vscode-extension-tester": "8.32.0"
   },
   "dependencies": {
     "chart.js": "4.6.1",
