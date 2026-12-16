@@ -393,12 +393,12 @@
     "vscode-extension-tester": "8.28.1"
   },
   "dependencies": {
-    "chart.js": "4.6.1",
+    "chart.js": "4.6.3",
     "chartjs-chart-treemap": "4.2.2",
-    "compromise": "14.20.0",
+    "compromise": "14.21.0",
     "htm": "3.1.1",
     "leo-profanity": "1.9.0",
-    "preact": "11.2.0",
+    "preact": "11.3.0",
     "zod": "4.6.7"
   },
   "overrides": {
