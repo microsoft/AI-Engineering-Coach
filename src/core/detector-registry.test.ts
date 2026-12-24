@@ -67,6 +67,15 @@ describe('built-in rules', () => {
     const session = createSession({ sessionId: 's2', workspaceId: 'ws', workspaceName: 'Project', harness: 'Local Agent', requests: repeated });
     expect(runDetectors(repeated, [session], false).find(pattern => pattern.id === 'repeated-prompts')?.severity).toBe(severity);
   });
+
+  it('Repeated Prompts with 3 duplicates and 18 distinct prompts counts only the duplicates, so it is medium', () => {
+    const mixed = Array.from({ length: 21 }, (_, i) => createRequest({
+      requestId: `m${i}`, messageText: i < 3 ? 'Run the failing test again' : `Question ${i} about the parser`, responseText: 'Done.',
+      timestamp: Date.UTC(2026, 9, 1, 12, i),
+    }));
+    const session = createSession({ sessionId: 's3', workspaceId: 'ws', workspaceName: 'Project', harness: 'Local Agent', requests: mixed });
+    expect(runDetectors(mixed, [session], false).find(pattern => pattern.id === 'repeated-prompts')).toMatchObject({ occurrences: 3, severity: 'medium' });
+  });
 });
 
 function removeTestRules(): void {
