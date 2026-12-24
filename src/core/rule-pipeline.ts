@@ -231,15 +231,10 @@ export function executePipeline(
   // Generate examples
   const examples = buildExamples(matched, pipeline, ruleCtx, count, total, ratio, extra);
 
-  // Dynamic severity
+  // Dynamic severity (an expression with an error evaluates to null, so the rule keeps its own severity)
   let dynamicSeverity: RuleSeverity | undefined;
-  if (pipeline.severityExpr) {
-    try {
-      const severityFn = compileTrigger(pipeline.severityExpr);
-      if (severityFn({ count, total, ratio, extra })) {
-        dynamicSeverity = 'high';
-      }
-    } catch { /* ignore severity expression errors */ }
+  if (pipeline.severityExpr && evaluateExpression(pipeline.severityExpr, { ...ruleCtx, count, total, ratio, ...extra, extra })) {
+    dynamicSeverity = 'high';
   }
 
   return { count, total, ratio, examples, extra, dynamicSeverity, matchedRows: matched };

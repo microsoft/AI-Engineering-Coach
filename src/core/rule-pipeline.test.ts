@@ -59,3 +59,23 @@ describe('rule pipeline without detection logic', () => {
     expect(triggers('```detect\ncheck: count >= 2\n```')).toBe(true);
   });
 });
+
+describe('severity: in a detect block', () => {
+  function severityOf(thresholds: Record<string, number>, ...lines: string[]): string | undefined {
+    const rule = { ...makeRule(['```detect', 'match: true', ...lines, '```'].join('\n')), thresholds };
+    return executePipeline(parsePipeline(rule), rule, { reqs, sessions: [], skipIdeDetectors: false }).dynamicSeverity;
+  }
+
+  it.each([
+    ['count > thresholds.high', { high: 2 }, undefined],
+    ['count > thresholds.high', { high: 1 }, 'high'],
+    ['count < thresholds.order', { or: 1, order: 5 }, 'high'],
+    ['thresholds.tiny == 0.0000001', { tiny: 1e-7 }, 'high'],
+  ])('%s with %o gives %s', (expr, thresholds, severity) => {
+    expect(severityOf(thresholds as Record<string, number>, `severity: ${expr}`)).toBe(severity);
+  });
+
+  it('keeps a value that the rule computes under the name thresholds', () => {
+    expect(severityOf({}, 'thresholds: 5', 'severity: count < thresholds')).toBe('high');
+  });
+});
