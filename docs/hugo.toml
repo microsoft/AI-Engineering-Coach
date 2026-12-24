@@ -8,7 +8,7 @@ canonifyURLs   = true
 [params]
   description = "Analyze and improve your AI-assisted development workflow"
   version     = "0.1.0"
-  github      = "https://github.com/microsoft/ai-engineer-coach"
+  github      = "https://github.com/microsoft/AI-Engineering-Coach"
 
 [markup]
   [markup.highlight]
