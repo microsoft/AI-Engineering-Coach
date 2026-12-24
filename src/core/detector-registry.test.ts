@@ -59,6 +59,14 @@ describe('built-in rules', () => {
   it('are all evaluated, so none of them is reported as failed', () => {
     expect(detectAntiPatterns(reqs, sessions, false).failures).toEqual([]);
   });
+
+  it.each([[3, 'medium'], [20, 'medium'], [21, 'high']])('Repeated Prompts with %i duplicates is %s', (duplicates, severity) => {
+    const repeated = Array.from({ length: duplicates }, (_, i) => createRequest({
+      requestId: `d${i}`, messageText: 'Run the failing test again', responseText: 'Done.', timestamp: Date.UTC(2026, 9, 1, 12, i),
+    }));
+    const session = createSession({ sessionId: 's2', workspaceId: 'ws', workspaceName: 'Project', harness: 'Local Agent', requests: repeated });
+    expect(runDetectors(repeated, [session], false).find(pattern => pattern.id === 'repeated-prompts')?.severity).toBe(severity);
+  });
 });
 
 function removeTestRules(): void {
