@@ -136,6 +136,14 @@ describe('analyzeTokenTypes', () => {
     expect(tips.some(t => t.includes('3 of 3 Copilot CLI compactions were automatic'))).toBe(true);
     expect(tips.some(t => t.includes('Copilot CLI sub-agents used 5.0M tokens in 5 runs'))).toBe(true);
   });
+  it('does not count Claude Code or OpenCode rows with only outputTokens as token-types coverage', () => {
+    const data = analyze([
+      session('Claude', [req({ promptCache: { rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 1, input: 1_000, cacheRead: 0, cacheWrite: 0, outputTokens: 50 }] } })]),
+      session('OpenCode', [req({ promptCache: { rows: [{ stream: 'main', model: 'big-pickle', calls: 1, input: 1_000, cacheRead: 0, cacheWrite: 0, outputTokens: 50 }] } })]),
+    ]);
+    expect(data.sources).toEqual([]);
+    expect(data.coverage).toEqual({ requests: 2, requestsWithData: 0 });
+  });
 });
 
 function row(overrides: Partial<ModelCallRow> = {}): ModelCallRow {

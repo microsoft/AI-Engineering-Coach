@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { Analyzer } from './analyzer';
 import { Session, SessionRequest, BurndownConfig, ModelUsage  } from './types';
 import { createRequest, createSession } from './parser-shared';
+import { tokenCostInCredits } from './helpers';
 
 const BASE_TS = new Date(2025, 5, 15, 10, 0, 0).getTime();
 
@@ -574,5 +575,66 @@ describe('getAiCredits — dailyTokensByWorkspace', () => {
     const dayIdx = ws.labels.indexOf('2025-06-15');
     // Only the complete request's tokens should appear
     expect(ws.byWorkspace['proj-a'][dayIdx]).toBe(1500);
+  });
+});
+
+/* ── Turns whose calls used more than one model ──────────────────── */
+
+describe('getAiCredits — turns with more than one model', () => {
+  const opusRow = { model: 'claude-opus-4.6', calls: 1, input: 550_000, cacheRead: 400_000, cacheWrite: 50_000, outputTokens: 10_000 };
+  const haikuRow = { model: 'claude-haiku-4.5', calls: 1, input: 700_000, cacheRead: 500_000, cacheWrite: 0, outputTokens: 20_000 };
+  const opusCredits = tokenCostInCredits('claude-opus-4.6', 100_000, 10_000, 400_000, 50_000);
+  const haikuCredits = tokenCostInCredits('claude-haiku-4.5', 200_000, 20_000, 500_000);
+
+  /** A turn on Opus with a sub-agent on Haiku. */
+  function mixedTurn(overrides: Partial<SessionRequest> = {}): Session[] {
+    return [sess([req({
+      modelId: 'claude-opus-4.6',
+      promptTokens: 1_250_000, completionTokens: 30_000, cacheReadTokens: 900_000, cacheWriteTokens: 50_000,
+      promptCache: { rows: [{ stream: 'main', ...opusRow }, { stream: 'subagent', ...haikuRow }] },
+      ...overrides,
+    })])];
+  }
+
+  it('prices each call at the rates of its model', () => {
+    const analyzer = new Analyzer(mixedTurn());
+    const data = analyzer.getAiCredits();
+    expect(data.countedRequests).toBe(1);
+    expect(data.totalCredits).toBeCloseTo(opusCredits + haikuCredits);
+    expect(data.costByModel['claude-opus-4.6']).toMatchObject({
+      requests: 1, uncachedInputTokens: 100_000, inputTokens: 550_000, outputTokens: 10_000, cacheReadTokens: 400_000, cacheWriteTokens: 50_000,
+    });
+    expect(data.costByModel['claude-haiku-4.5']).toMatchObject({
+      requests: 1, uncachedInputTokens: 200_000, inputTokens: 700_000, outputTokens: 20_000, cacheReadTokens: 500_000, cacheWriteTokens: 0,
+    });
+    expect(data.costByModel['claude-opus-4.6'].credits).toBeCloseTo(opusCredits);
+    expect(data.costByModel['claude-haiku-4.5'].credits).toBeCloseTo(haikuCredits);
+    expect(data.daily.byModel).toEqual({ 'claude-opus-4.6': [560_000], 'claude-haiku-4.5': [720_000] });
+
+    const burndown = analyzer.getAiCreditBurndown(burndownConfig);
+    expect(burndown.byModel['claude-opus-4.6'].cumulative[14]).toBe(560_000);
+    expect(burndown.byModel['claude-haiku-4.5'].cumulative[14]).toBe(720_000);
+  });
+
+  it('prices calls without cache data as uncached', () => {
+    const { costByModel } = new Analyzer(mixedTurn({
+      cacheReadTokens: 400_000,
+      promptCache: { rows: [{ stream: 'main', ...opusRow }] },
+      callRowsWithoutCacheData: [{ stream: 'subagent', model: 'claude-haiku-4.5', calls: 1, input: 700_000, outputTokens: 20_000 }],
+    })).getAiCredits();
+    expect(costByModel['claude-opus-4.6'].credits).toBeCloseTo(opusCredits);
+    expect(costByModel['claude-haiku-4.5'].credits).toBeCloseTo(tokenCostInCredits('claude-haiku-4.5', 700_000, 20_000));
+  });
+
+  it('leaves out the model of the request when its calls used no tokens', () => {
+    const { costByModel } = new Analyzer(mixedTurn({ modelId: '<synthetic>' })).getAiCredits();
+    expect(Object.keys(costByModel).sort()).toEqual(['claude-haiku-4.5', 'claude-opus-4.6']);
+  });
+
+  it('uses the model of the request when a call has no output tokens', () => {
+    const { costByModel } = new Analyzer(mixedTurn({
+      promptCache: { rows: [{ stream: 'main', ...opusRow }, { stream: 'subagent', ...haikuRow, outputTokens: undefined }] },
+    })).getAiCredits();
+    expect(Object.keys(costByModel)).toEqual(['claude-opus-4.6']);
   });
 });

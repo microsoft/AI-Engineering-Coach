@@ -89,7 +89,7 @@ function afterStopReason(truncated: boolean | null, stopReason: unknown): boolea
  *  lines reported them for a prompt, else without cache data. The transcript's first main-agent call with cache sums
  *  is the session's cold start. */
 function addResponseCall(cache: RequestCacheBuilder, cacheState: { sawMain: boolean }, response: ClaudeResponse, tokens: ResponseTokens): void {
-  const outputs = stopReasonSample(response.truncated);
+  const outputs = stopReasonSample(response.truncated, Math.max(0, tokens.output));
   const call = response.cacheCall;
   if (!call) {
     const noCache = response.noCacheCall;

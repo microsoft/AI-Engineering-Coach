@@ -38,7 +38,7 @@ describe('Claude Code response accumulator: one record per response', () => {
     expect(usage).toMatchObject({ promptTokens: prompt(A) + prompt(B), completionTokens: 130, cacheReadTokens: 40_000, cacheWriteTokens: 42_000, cacheReported: true });
     expect(usage.contextUsage).toEqual({ lastPromptTokens: prompt(B), peakPromptTokens: prompt(B), contextLimit: null, calls: 2 });
     expect(usage.promptCache).toEqual({
-      rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: prompt(A) + prompt(B), cacheRead: 40_000, cacheWrite: 42_000 }],
+      rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: prompt(A) + prompt(B), cacheRead: 40_000, cacheWrite: 42_000, outputTokens: 130 }],
       coldStart: prompt(A),
     });
     expect(usage).not.toHaveProperty('callRowsWithoutCacheData');
@@ -67,7 +67,7 @@ describe('Claude Code response accumulator: cache fields and stop reasons', () =
     const old = finish([[line('msg_old', { input_tokens: 30_000, output_tokens: 40 })]]);
     expect(old).toMatchObject({ promptTokens: 30_000, cacheReported: false, contextUsage: { lastPromptTokens: 30_000, calls: 1 } });
     expect(old).not.toHaveProperty('promptCache');
-    expect(old.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'claude-opus-4.6', calls: 1, input: 30_000 }]);
+    expect(old.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'claude-opus-4.6', calls: 1, input: 30_000, outputTokens: 40 }]);
   });
 
   it('makes a response a prompt-cache call once one of its lines reports cache tokens for a prompt', () => {
@@ -97,7 +97,7 @@ describe('Claude Code response accumulator: cache fields and stop reasons', () =
       // A later line that reports the cache makes the response a prompt-cache call instead.
       [line('msg_late', { input_tokens: 10, output_tokens: 1 })], [line('msg_late', A)],
     ]);
-    expect(usage.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: 32_000, truncatedCalls: 1 }]);
+    expect(usage.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: 32_000, outputTokens: 45, truncatedCalls: 1 }]);
     expect(usage.promptCache?.rows).toEqual([expect.objectContaining({ calls: 1, input: prompt(A) })]);
   });
 

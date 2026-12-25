@@ -82,9 +82,9 @@ export function cliOutputSample(call: CliCallOutputs & { durationMs: number | nu
   };
 }
 
-/** A call of a harness that logs only why it stopped (Claude Code, OpenCode); `null` when it logged no reason. */
-export function stopReasonSample(truncated: boolean | null): CallOutputSample {
-  return { outputTokens: null, reasoningTokens: null, truncated, filtered: null, ttftMs: null, durationMs: null };
+/** A call of a harness that logs output tokens and why it stopped (Claude Code, OpenCode); `null` when absent. */
+export function stopReasonSample(truncated: boolean | null, outputTokens: number | null = null): CallOutputSample {
+  return { outputTokens, reasoningTokens: null, truncated, filtered: null, ttftMs: null, durationMs: null };
 }
 
 /** The reasoning effort a row's calls ran at, for the effort breakdown. */

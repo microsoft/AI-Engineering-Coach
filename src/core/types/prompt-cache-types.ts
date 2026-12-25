@@ -32,7 +32,7 @@ export interface CallRow {
   /** Prompt tokens, including tokens read from and written to the cache. */
   input: number;
   /* Token types (see call-outputs.ts). Each is absent when the harness doesn't log it per call. */
-  /** Output tokens, including reasoning (Copilot CLI and Copilot App). */
+  /** Output tokens, including reasoning (Copilot CLI and Copilot App, Claude Code, OpenCode). */
   outputTokens?: number;
   /** Reasoning tokens, part of `outputTokens` (Copilot CLI and Copilot App). */
   reasoningTokens?: number;

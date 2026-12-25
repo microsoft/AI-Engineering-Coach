@@ -492,18 +492,19 @@ function openCodeRequestCache(assistantMessages: OcMessage[], cacheState: { sawM
     if (!tokens) continue;
     const model = cacheModelName(message.modelID || message.model?.modelID);
     const truncated = typeof message.finish === 'string' && message.finish ? message.finish === 'length' : null;
+    const outputs = stopReasonSample(truncated, tokenCount(tokens.output));
     // A message whose tokens carry no cache entry didn't report cache usage; don't count it as uncached. Its stop
     // reason still counts, on a row without cache data.
     if (!tokens.cache) {
       const input = tokenCount(tokens.input);
-      if (input > 0) builder.addCallWithoutCacheData('main', model, { input, outputs: stopReasonSample(truncated) });
+      if (input > 0) builder.addCallWithoutCacheData('main', model, { input, outputs });
       continue;
     }
     const cacheRead = tokenCount(tokens.cache.read);
     const cacheWrite = tokenCount(tokens.cache.write);
     const sample = { input: tokenCount(tokens.input) + cacheRead + cacheWrite, cacheRead, cacheWrite };
     if (sample.input <= 0) continue;
-    builder.addCall('main', model, { ...sample, outputs: stopReasonSample(truncated) });
+    builder.addCall('main', model, { ...sample, outputs });
     if (!cacheState.sawMain) {
       cacheState.sawMain = true;
       builder.addColdStart(missTokens(sample), undefined);
