@@ -41,7 +41,11 @@ interface RequestBilling {
   partialOutput: number;
   /** Provenance of the input/output values when `status === 'complete'`. */
   kind: 'exact' | 'session-aggregated';
+  /** The parts of the values above by model, when the request's calls used more than one. */
+  byModel?: Map<string, ModelBilling>;
 }
+
+type ModelBilling = Pick<RequestBilling, 'uncachedInput' | 'totalInput' | 'output' | 'cacheRead' | 'cacheWrite' | 'credits'>;
 
 /** Harnesses that emit authoritative token totals at session shutdown
  *  (rather than per-request). For active sessions of these harnesses, we
@@ -152,6 +156,40 @@ function attributeSessionLevel(
   }
 }
 
+/** Split a request's tokens by the models of its calls. Tokens stay with the request's model unless a call row of
+ *  another model reports them. `undefined` when one model used them all, or a call didn't report its output. */
+function billingByModel(r: SessionRequest, total: ReturnType<typeof resolveTokens>): Map<string, ModelBilling> | undefined {
+  const rows = [
+    ...r.promptCache?.rows ?? [],
+    ...(r.callRowsWithoutCacheData ?? []).map(row => ({ ...row, cacheRead: 0, cacheWrite: 0 })),
+  ];
+  if (rows.some(row => row.outputTokens == null)) return undefined;
+
+  const requestModel = normalizeModel(r.modelId || 'untracked');
+  const own = { input: total.input, output: total.output, cacheRead: total.cacheRead, cacheWrite: total.cacheWrite };
+  const tokens = new Map([[requestModel, own]]);
+  for (const row of rows) {
+    const model = normalizeModel(row.model);
+    if (model === requestModel || row.model === 'unknown') continue;
+    const other = tokens.get(model) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    tokens.set(model, other);
+    const call = { input: row.input, output: row.outputTokens ?? 0, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite };
+    for (const key of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) {
+      other[key] += call[key];
+      own[key] -= call[key];
+    }
+  }
+  if (tokens.size === 1 || Object.values(own).some(count => count < 0)) return undefined;
+  // A placeholder, e.g. `<synthetic>` of a failed first call in Claude Code.
+  if (own.input === 0 && own.output === 0) tokens.delete(requestModel);
+
+  return new Map(Array.from(tokens, ([model, { input, output, cacheRead, cacheWrite }]) => {
+    const uncachedInput = Math.max(0, input - cacheRead - cacheWrite);
+    const credits = tokenCostInCredits(model, uncachedInput, output, cacheRead, cacheWrite);
+    return [model, { uncachedInput, totalInput: input, output, cacheRead, cacheWrite, credits }];
+  }));
+}
+
 function attributePerRequest(
   r: SessionRequest,
   out: Map<SessionRequest, RequestBilling>,
@@ -159,10 +197,12 @@ function attributePerRequest(
   preferPending: boolean = false,
 ): void {
   const t = resolveTokens(r.promptTokens, r.completionTokens, r.cacheReadTokens, r.cacheWriteTokens);
-  const credits = t.missing ? 0 : tokenCostInCredits(
+  const byModel = t.missing ? undefined : billingByModel(r, t);
+  let credits = t.missing ? 0 : tokenCostInCredits(
     r.modelId || 'untracked',
     t.uncachedInput, t.output, t.cacheRead, t.cacheWrite,
   );
+  if (byModel) credits = [...byModel.values()].reduce((sum, part) => sum + part.credits, 0);
   let status: RequestBilling['status'];
   let partialOutput = 0;
   if (!t.missing) {
@@ -205,7 +245,13 @@ function attributePerRequest(
     status,
     partialOutput,
     kind: 'exact',
+    byModel,
   });
+}
+
+/** The models that used a request's tokens, usually only the request's own. */
+function billedModels(model: string, billing: RequestBilling): Iterable<[string, ModelBilling]> {
+  return billing.byModel ?? [[model, billing]];
 }
 
 export class ConsumptionAnalyzer extends AnalyzerBase {
@@ -440,8 +486,11 @@ export class ConsumptionAnalyzer extends AnalyzerBase {
     };
     const harness = this.requestSessionMap.get(request)?.harness ?? 'unknown';
     this.tallyAiCreditTotals(summary, resolvedBilling);
-    this.updateAiCreditModelEntry(summary.costByModel, model, resolvedBilling, harness);
-    this.addAiCreditSeriesPoint(summary, model, request, resolvedBilling);
+    for (const [partModel, part] of billedModels(model, resolvedBilling)) {
+      const partBilling = { ...resolvedBilling, ...part };
+      this.updateAiCreditModelEntry(summary.costByModel, partModel, partBilling, harness);
+      this.addAiCreditSeriesPoint(summary, partModel, request, partBilling);
+    }
     summary.topRequests.push({
       timestamp: request.timestamp!,
       model,
@@ -754,10 +803,11 @@ export class ConsumptionAnalyzer extends AnalyzerBase {
         countedCount++;
         const tokens = (requestBilling?.totalInput ?? 0) + (requestBilling?.output ?? 0);
         dailyTokens.set(dayIdx + 1, (dailyTokens.get(dayIdx + 1) || 0) + tokens);
-        const model = normalizeModel(request.modelId ?? 'unknown');
-        if (!dailyTokensByModel.has(model)) dailyTokensByModel.set(model, new Map());
-        const modelDay = dailyTokensByModel.get(model)!;
-        modelDay.set(dayIdx + 1, (modelDay.get(dayIdx + 1) || 0) + tokens);
+        for (const [model, part] of billedModels(normalizeModel(request.modelId ?? 'unknown'), requestBilling!)) {
+          if (!dailyTokensByModel.has(model)) dailyTokensByModel.set(model, new Map());
+          const modelDay = dailyTokensByModel.get(model)!;
+          modelDay.set(dayIdx + 1, (modelDay.get(dayIdx + 1) || 0) + part.totalInput + part.output);
+        }
       } else if (status === 'partial') {
         partialCount++;
       } else if (status === 'pending') {

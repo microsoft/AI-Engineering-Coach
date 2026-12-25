@@ -59,11 +59,11 @@ describe('Claude Code prompt-cache usage', () => {
       const [session] = parseClaudeSessions(projectsDir)[0].sessions;
       const [first, second] = session.requests;
       expect(first.promptCache).toEqual({
-        rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: 82_015, cacheRead: 40_000, cacheWrite: 42_000 }],
+        rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 2, input: 82_015, cacheRead: 40_000, cacheWrite: 42_000, outputTokens: 130 }],
         coldStart: 40_010,
       });
       expect(second.promptCache).toEqual({
-        rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 1, input: 43_003, cacheRead: 42_000, cacheWrite: 1_000 }],
+        rows: [{ stream: 'main', model: 'claude-opus-4.6', calls: 1, input: 43_003, cacheRead: 42_000, cacheWrite: 1_000, outputTokens: 10 }],
       });
       // The per-request token fields count each response once too.
       expect(first).toMatchObject({ promptTokens: 40_010 + 42_005, completionTokens: 50 + 80, cacheReadTokens: 40_000, cacheWriteTokens: 42_000 });
@@ -154,7 +154,7 @@ describe('OpenCode prompt-cache usage', () => {
     ], (storageDir) => {
       const request = parseOpenCodeSessions(storageDir)[0].requests[0];
       expect(request.promptCache).toEqual({
-        rows: [{ stream: 'main', model: 'big-pickle', calls: 2, input: 14_738, cacheRead: 9_664, cacheWrite: 0 }],
+        rows: [{ stream: 'main', model: 'big-pickle', calls: 2, input: 14_738, cacheRead: 9_664, cacheWrite: 0, outputTokens: 40 }],
         coldStart: 4_874,
       });
       // The request token fields sum every model call too, and match the rows.

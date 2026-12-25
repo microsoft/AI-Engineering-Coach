@@ -62,7 +62,7 @@ describe('Claude Code truncated calls', () => {
       const rows = parseClaudeSessions(projectsDir)[0].sessions[0].requests[0].promptCache?.rows ?? [];
       expect(rows.map(row => [row.stream, row.calls, row.truncatedCalls])).toEqual([['main', 3, 2], ['subagent', 1, 1]]);
       // Claude Code logs no per-call reasoning, content-filter stops or latency.
-      for (const key of ['outputTokens', 'reasoningTokens', 'filteredCalls', 'ttftMs', 'durationMs']) expect(rows[0]).not.toHaveProperty(key);
+      for (const key of ['reasoningTokens', 'filteredCalls', 'ttftMs', 'durationMs']) expect(rows[0]).not.toHaveProperty(key);
     });
   });
 
@@ -198,7 +198,7 @@ describe('OpenCode truncated calls', () => {
     withOpenCodeStorage([user, assistant('a1', 1700000001000, 'stop'), noCache], (storageDir) => {
       const [request] = parseOpenCodeSessions(storageDir)[0].requests;
       expect(request.promptCache?.rows.map(row => [row.calls, row.truncatedCalls])).toEqual([[1, 0]]);
-      expect(request.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'big-pickle', calls: 1, input: 1_000, truncatedCalls: 1 }]);
+      expect(request.callRowsWithoutCacheData).toEqual([{ stream: 'main', model: 'big-pickle', calls: 1, input: 1_000, outputTokens: 4_000, truncatedCalls: 1 }]);
     });
   });
 });
